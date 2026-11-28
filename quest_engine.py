@@ -423,10 +423,18 @@ def activate_unlocked_quests(new_quests, meta):
                     print(repr(quest))
                     quest_selection.append(quest)
 
-        quest_selection.sort(key=lambda q: (
-            int(q.get("_priority", "1000")), int(q.get("requiredDate", {}).get("_start", "0/0/0").split("/")[2]),
-            int(q.get("requiredDate", {}).get("_start", "0/0/0").split("/")[0]),
-            int(q.get("requiredDate", {}).get("_start", "0/0/0").split("/")[1])))
+        def _req_date_key(q):
+            req_date = q.get("requiredDate")
+            start = req_date.get("_start", "0/0/0") if isinstance(req_date, dict) else "0/0/0"
+            parts = start.split("/") if isinstance(start, str) else []
+            if len(parts) != 3:
+                parts = ["0", "0", "0"]
+            try:
+                return (int(q.get("_priority", "1000")), int(parts[2]), int(parts[0]), int(parts[1]))
+            except (ValueError, TypeError):
+                return (1000, 0, 0, 0)
+
+        quest_selection.sort(key=_req_date_key)
         for quest in quest_selection:
             if len(open_quests) + sc > 20:  # todo make selection?
                 print("Skipping " + quest["_name"] + " too many open quests")
@@ -439,12 +447,23 @@ def activate_unlocked_quests(new_quests, meta):
 
 
 def matches_requirement(quest):
-    #return "requires" in quest and quest["requires"]['_type'] =='level'
-    return quest is not None and ("requires" not in quest or (quest["requires"]['_type'] =='level'
-                                        and int(quest["requires"]['_count']) <= session['user_object']["userInfo"]["player"]["level"])) and \
-           ("_activateExperimentNeeded" not in quest or (quest["_activateExperimentNeeded"] in session['user_object']["experiments"] and
-                                                         str(session['user_object']["experiments"][quest["_activateExperimentNeeded"]]) in quest["_activateExperimentVariants"].split(','))) and \
-            not quest["_name"].startswith("QFD") # no daily quests
+    if quest is None or quest.get("_name", "").startswith("QFD"):
+        return False
+    reqs = quest.get("requires")
+    if reqs:
+        player_level = session.get('user_object', {}).get("userInfo", {}).get("player", {}).get("level", 1)
+        if isinstance(reqs, dict):
+            if reqs.get('_type') != 'level' or int(reqs.get('_count', 0)) > player_level:
+                return False
+        elif isinstance(reqs, list):
+            if any(r.get('_type') != 'level' or int(r.get('_count', 0)) > player_level for r in reqs if isinstance(r, dict)):
+                return False
+    exp_needed = quest.get("_activateExperimentNeeded")
+    if exp_needed:
+        experiments = session.get('user_object', {}).get("experiments", {})
+        if exp_needed not in experiments or str(experiments[exp_needed]) not in quest.get("_activateExperimentVariants", "").split(','):
+            return False
+    return True
 
 #TODO or (quest['_questTree'] =='level' and quest['_questTree'] ???
 
@@ -483,6 +502,9 @@ def do_rewards(label, raw_rewards, meta, inc_modifier=lambda a: a, item_modifier
     resources['energy'] += int(inc.get('energy', 0)) #which one?  #repleenish!!
     resources['oil'] += int(inc.get('oil', 0))
     resources['wood'] += int(inc.get('wood', 0))
+    for ore in ('aluminum', 'copper', 'gold', 'iron', 'uranium'):
+        if ore in inc:
+            resources[ore] = resources.get(ore, 0) + int(inc[ore])
 
     resource_order = world['resourceOrder']
     resources[resource_order[0]] += int(inc.get('rare', 0))
@@ -631,13 +653,20 @@ def progress_useAOA_consumable(item):
 
 
 def progress_useGeneral_consumable(item,enemy_turn): #DONT USE THIS FUNCTION FOR SOMETHING ELSE
-    if enemy_turn == False:
+    if enemy_turn == False and item is not None:
         item_inventory = session['user_object']["userInfo"]["player"]["inventory"]["items"]
-        if item["-subtype"] == "secondary":
-            session['user_object']["userInfo"]["player"]["mana"]["value"]-=int(item["consumable"]["-mana"])
-        elif session['user_object']["userInfo"]["player"]["tutorialProgress"] != "tut_step_powerUpPowerUsed" and \
-             session['user_object']["userInfo"]["player"]["tutorialProgress"] != "tut_step_powerUpPowerSelected":
-                item_inventory[item["-code"]] -= 1
+        if item.get("-subtype") == "secondary":
+            session['user_object']["userInfo"]["player"]["mana"]["value"] -= int(item.get("consumable", {}).get("-mana", 0))
+        elif session['user_object']["userInfo"]["player"].get("tutorialProgress") not in (
+            "tut_step_powerUpPowerUsed",
+            "tut_step_powerUpPowerSelected",
+        ):
+            code = item.get("-code")
+            if code and code in item_inventory:
+                if item_inventory[code] > 1:
+                    item_inventory[code] -= 1
+                else:
+                    del item_inventory[code]
     return lambda task, progress, i, *args: \
         task["_action"] == "useConsumable"  and item is not None and enemy_turn == False and \
         progress_parameter_implies("_type", item.get("-type", ""))(task, progress, i, *args) and \

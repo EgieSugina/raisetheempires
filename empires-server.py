@@ -1,9 +1,11 @@
+import hashlib
 import os
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
 
-import msgspec
-from flask_session.base import MsgSpecSerializer
+import session_codec
 
 from quest_settings import quest_titles
 
@@ -29,8 +31,8 @@ if os.name == 'nt':
 from save_engine import db, save_database_uri, configure_database_engine, has_any_saves, count_sessions, \
     log_path, lookup_objects_save_by_position, get_all_sessions, \
     store_session, validate_save, InvalidSaveException, set_crash_log, my_games_path, install_path, base_path, \
-    get_dict, get_saves
-from save_migration import migrate, is_0_08a_preview
+    get_dict, get_saves, get_save_by_session_id
+from save_migration import migrate, is_0_08a_preview, version, release_date
 from builtins import print
 from time import sleep
 from datetime import timedelta
@@ -72,8 +74,7 @@ except ImportError as error:
 
 # import logging.config
 
-version = "0.08a.2026_11_03"
-release_date = 'Tuesday, 3 November 2026'
+# version and release_date imported from save_migration
 
 COMPRESS_MIMETYPES = ['text/html', 'text/css', 'text/xml', 'application/json', 'application/javascript',
                       'application/x-amf']
@@ -97,7 +98,9 @@ ASSET_PATH_PREFIXES = ("/img/", "/js/", "/css/", "/nullassets/", "/assets/", "/1
                        # session like the rest: the game posts record_stats constantly,
                        # and letting each one load the save and write it back loses
                        # whatever a gateway call saved in the meantime.
-                       "/record_stats.php", "/en_US.xml", "/questSettings.xml")
+                       "/record_stats.php", "/en_US.xml", "/questSettings.xml", "/healthz")
+
+READONLY_GET_PATHS = ("/api/status.json", "/chat/messages.json", "/friends/list.json", "/support/tickets.json")
 
 
 class AssetSkippingSessionInterface(SessionInterface):
@@ -114,6 +117,9 @@ class AssetSkippingSessionInterface(SessionInterface):
 
     def save_session(self, app, session, response):
         if request.path.startswith(ASSET_PATH_PREFIXES):
+            return
+        # Skip writing multi-MB save blobs back to PostgreSQL on read-only polling GETs.
+        if request.method == "GET" and request.path in READONLY_GET_PATHS:
             return
         # Do not let Flask-Session's refresh cookie overwrite explicit login/logout/switch cookies.
         cookie_prefix = f"{app.config.get('SESSION_COOKIE_NAME', 'session')}="
@@ -186,8 +192,7 @@ ADMIN_EXACT_PATHS = {
     "/language_editor",
 }
 ADMIN_PREFIXES = (
-    "/admin/users",
-    "/admin/tickets",
+    "/admin/",
     "/seed/",
     "/patch/",
     "/unlock_quest/",
@@ -585,7 +590,8 @@ def admin_quest_buckets():
     )
 
 
-_shutdown_at = None
+_shutdown_cache_ts = 0.0
+_shutdown_cache_val = None
 _shutdown_timer = None
 
 
@@ -594,106 +600,112 @@ def _finish_shutdown():
     os._exit(0)
 
 
+def _get_shutdown_at():
+    """Poll shared PostgreSQL ServerControl with a short 3s cache across game pods."""
+    global _shutdown_cache_ts, _shutdown_cache_val
+    now = datetime.now().timestamp()
+    if now - _shutdown_cache_ts < 3.0:
+        return _shutdown_cache_val
+    _shutdown_cache_ts = now
+    try:
+        row = db.session.get(auth_engine.ServerControl, 1)
+        _shutdown_cache_val = row.shutdown_at if row else None
+    except Exception:
+        db.session.rollback()
+    return _shutdown_cache_val
+
+
 def schedule_shutdown(seconds=30):
-    global _shutdown_at, _shutdown_timer
+    global _shutdown_cache_ts, _shutdown_cache_val, _shutdown_timer
     if _shutdown_timer is not None:
         _shutdown_timer.cancel()
-    _shutdown_at = datetime.now().timestamp() + seconds
+    target = datetime.now().timestamp() + seconds
+    _shutdown_cache_ts = datetime.now().timestamp()
+    _shutdown_cache_val = target
+    auth_engine.set_shutdown_at(target, updated_by="signal")
     _shutdown_timer = threading.Timer(seconds, _finish_shutdown)
     _shutdown_timer.daemon = True
     _shutdown_timer.start()
     print(f"WARNING: Server shutting down in {seconds}s (press Ctrl+C again to force quit).")
 
 
-def cancel_shutdown():
-    global _shutdown_at, _shutdown_timer
-    if _shutdown_timer is not None:
-        _shutdown_timer.cancel()
-        _shutdown_timer = None
-    _shutdown_at = None
-    print("Shutdown cancelled.")
-
-
 def _handle_shutdown_signal(signum, _frame):
-    if _shutdown_at is not None:
+    if _get_shutdown_at() is not None:
         print("Force shutdown requested.")
         os._exit(0)
     schedule_shutdown(30)
 
 
-def admin_status():
-    """A small snapshot of the current session, for the admin page to poll."""
+@app.route("/healthz")
+def healthz():
+    return Response('{"ok":true,"service":"empires-app"}', mimetype="application/json")
+
+
+@app.route("/api/status.json")
+def player_status_json():
+    """Lightweight read-only HUD status for active players (zero full-table scans)."""
     user_object = session.get('user_object')
     player = get_dict(session, "user_object", "userInfo", "player")
-    world = get_dict(session, "user_object", "userInfo", "world")
-    quests = session.get('quests') or []
-    resources = get_dict(session, "user_object", "userInfo", "world", "resources")
-    return {
+    shutdown_at = _get_shutdown_at()
+    shutdown_in = max(0, int(round(shutdown_at - datetime.now().timestamp()))) if shutdown_at else None
+    payload = {
         "has_session": user_object is not None,
-        "save_valid": validate_save(session, False),
-        "world_name": get_dict(session, "user_object", "userInfo").get("worldName"),
-        "uid": player.get("uid"),
-        "level": player.get("level"),
-        "xp": player.get("xp"),
-        "coins": resources.get("coins"),
-        "cash": player.get("cash"),
-        "energy": player.get("energy", resources.get("energy")),
-        "wood": resources.get("wood"),
-        "iron": resources.get("iron"),
-        "oil": resources.get("oil"),
-        "aluminum": resources.get("aluminum"),
-        "copper": resources.get("copper"),
-        "gold": resources.get("gold"),
-        "uranium": resources.get("uranium"),
-        "population": session.get('population'),
-        "quests_complete": len([e for e in quests if e.get("complete")]),
-        "quests_incomplete": len([e for e in quests if not e.get("complete")]),
-        "save_version": session.get('save_version'),
-        "save_count": count_sessions(),
-        "shutdown_in": max(0, int(round(_shutdown_at - datetime.now().timestamp()))) if _shutdown_at else None,
+        "world_name": get_dict(session, "user_object", "userInfo").get("worldName") if user_object else None,
+        "level": player.get("level") if user_object else None,
+        "shutdown_in": shutdown_in,
     }
+    return Response(json.dumps(payload), mimetype="application/json")
 
 
-@app.route("/admin")
-def admin_page():
-    # Deliberately unauthenticated for now: it only exposes the debug routes
-    # that already answer without a login, and the banner says so.
-    quest_names, incomplete_quest_names, complete_quest_names = admin_quest_buckets()
-    return render_template(
-        "admin.html",
-        version=version,
-        release_date=release_date,
-        listen_host=settings.host,
-        listen_port=settings.port,
-        swf_base=request.host_url,
-        debug_mode=settings.debug,
-        compression=settings.compression,
-        caching=settings.caching,
-        saves=get_sessions_dropdown_info(get_saves()),
-        quest_names=quest_names,
-        incomplete_quest_names=incomplete_quest_names,
-        complete_quest_names=complete_quest_names,
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _proxy_admin_request(subpath=""):
+    """Forward /admin requests to the isolated admin microservice when configured."""
+    base = (os.environ.get("ADMIN_SERVICE_URL") or "").strip().rstrip("/")
+    if not base:
+        return Response(
+            json.dumps({"error": "Admin console runs on the dedicated admin service (port 5006)."}),
+            status=503,
+            mimetype="application/json",
+        )
+    target = f"{base}/admin" + (f"/{subpath}" if subpath else "")
+    if request.query_string:
+        target += "?" + request.query_string.decode("utf-8", errors="ignore")
+    headers = {}
+    for h in ("Cookie", "Content-Type", "Accept", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host"):
+        val = request.headers.get(h)
+        if val:
+            headers[h] = val
+    req = urllib.request.Request(
+        target,
+        data=request.get_data() if request.method in ("POST", "PUT", "PATCH", "DELETE") else None,
+        headers=headers,
+        method=request.method,
     )
+    try:
+        with _NO_REDIRECT_OPENER.open(req, timeout=15) as resp:
+            body = resp.read()
+            return Response(body, status=resp.status, content_type=resp.headers.get("Content-Type", "application/json"))
+    except urllib.error.HTTPError as err:
+        body = err.read()
+        out = Response(body, status=err.code, content_type=err.headers.get("Content-Type", "application/json"))
+        if err.headers.get("Location"):
+            out.headers["Location"] = err.headers["Location"]
+        return out
+    except Exception as exc:
+        return Response(json.dumps({"error": f"Admin service unreachable: {exc}"}), status=502, mimetype="application/json")
 
 
-@app.route("/admin/status.json")
-def admin_status_json():
-    return Response(json.dumps(admin_status(), default=lambda o: '<not serializable>'),
-                    mimetype="application/json")
-
-
-@app.route("/admin/shutdown", methods=['POST'])
-def admin_shutdown():
-    data = request.get_json(silent=True) or {}
-    secs = max(5, min(300, int(data.get("seconds") or 30)))
-    schedule_shutdown(secs)
-    return Response(json.dumps({"ok": True, "shutdown_in": secs}), mimetype="application/json")
-
-
-@app.route("/admin/shutdown/cancel", methods=['POST'])
-def admin_shutdown_cancel():
-    cancel_shutdown()
-    return Response(json.dumps({"ok": True}), mimetype="application/json")
+@app.route("/admin", methods=['GET', 'POST'])
+@app.route("/admin/<path:subpath>", methods=['GET', 'POST', 'PUT', 'DELETE'])
+def admin_proxy(subpath=""):
+    return _proxy_admin_request(subpath)
 
 
 def _drop_summary(drop):
@@ -774,46 +786,6 @@ def chat_send():
     db.session.add(msg)
     db.session.commit()
     return Response(json.dumps({"ok": True, "id": msg.id}), mimetype="application/json")
-
-
-@app.route("/admin/drop-gift", methods=['POST'])
-def admin_drop_gift():
-    acc = _current_account()
-    data = request.get_json(silent=True) or {}
-    cash = max(0, int(data.get("cash") or 0))
-    coins = max(0, int(data.get("coins") or 0))
-    wood = max(0, int(data.get("wood") or 0))
-    oil = max(0, int(data.get("oil") or 0))
-    iron = max(0, int(data.get("iron") or 0))
-    energy = max(0, int(data.get("energy") or 0))
-    item_code = (data.get("item_code") or "").strip()[:32]
-    item_count = max(0, int(data.get("item_count") or 0)) if item_code else 0
-    max_claims = max(1, min(1000, int(data.get("max_claims") or 10)))
-
-    if not any([cash, coins, wood, oil, iron, energy, item_count]):
-        return Response(json.dumps({"error": "Specify at least one reward"}), status=400, mimetype="application/json")
-
-    note = (data.get("note") or "").strip()
-    drop = auth_engine.GiftDrop(
-        title=note[:120] if note else f"Gift Drop ({max_claims} orang pertama)",
-        cash=cash, coins=coins, wood=wood, oil=oil, iron=iron, energy=energy,
-        item_code=item_code, item_count=item_count,
-        max_claims=max_claims,
-        created_by=acc.username if acc else "admin",
-    )
-    db.session.add(drop)
-    db.session.flush()
-
-    msg = auth_engine.ChatMessage(
-        account_id=acc.id,
-        sender_name=acc.island_name or acc.username,
-        sender_role="admin",
-        message=f"[GIFT DROP] {_drop_summary(drop)} — {max_claims} orang pertama!",
-        gift_drop_id=drop.id,
-    )
-    db.session.add(msg)
-    db.session.commit()
-    return Response(json.dumps({"ok": True, "drop_id": drop.id}), mimetype="application/json")
 
 
 @app.route("/chat/claim/<int:drop_id>", methods=['POST'])
@@ -907,29 +879,6 @@ def support_ticket_create():
     return Response(json.dumps({"ok": True, "ticket": _serialize_ticket(t)}), mimetype="application/json")
 
 
-@app.route("/admin/tickets.json")
-def admin_tickets_json():
-    rows = auth_engine.SupportTicket.query.order_by(auth_engine.SupportTicket.id.desc()).limit(100).all()
-    return Response(json.dumps({"tickets": [_serialize_ticket(t) for t in rows]}), mimetype="application/json")
-
-
-@app.route("/admin/tickets/<int:ticket_id>/reply", methods=['POST'])
-def admin_ticket_reply(ticket_id):
-    t = db.session.get(auth_engine.SupportTicket, ticket_id)
-    if t is None:
-        return Response(json.dumps({"error": "Ticket not found"}), status=404, mimetype="application/json")
-    data = request.get_json(silent=True) or {}
-    reply = (data.get("reply") or "").strip()[:2000]
-    status = (data.get("status") or ("replied" if reply else "closed")).strip().lower()
-    if status not in ("open", "replied", "closed"):
-        return Response(json.dumps({"error": "Invalid status"}), status=400, mimetype="application/json")
-    if reply:
-        t.admin_reply = reply
-    t.status = status
-    db.session.commit()
-    return Response(json.dumps({"ok": True, "ticket": _serialize_ticket(t)}), mimetype="application/json")
-
-
 @app.route("/friends/list.json")
 def friends_list_json():
     acc = _current_account()
@@ -1017,191 +966,6 @@ def friends_request_remove(req_id):
     db.session.delete(fr)
     db.session.commit()
     return Response(json.dumps({"ok": True}), mimetype="application/json")
-
-
-def _find_save_for_account(account):
-    """Return the decoded save dict for an Account, or None."""
-    if not account or not account.session_id:
-        return None
-    for save in get_saves():
-        if save.get("session_id") == account.session_id:
-            return save
-    return None
-
-
-def _sync_active_session_if_matching(save):
-    """If the admin's browser session holds this save, update it in place too."""
-    if session.get("user_object") and ("session:" + getattr(session, "sid", "")) == save.get("session_id"):
-        session["user_object"] = save["user_object"]
-
-
-@app.route("/admin/users.json")
-def admin_users_json():
-    saves_by_sid = {s.get("session_id"): s for s in get_saves()}
-    accounts = auth_engine.Account.query.order_by(auth_engine.Account.id.asc()).all()
-    rows = []
-    for acc in accounts:
-        save = saves_by_sid.get(acc.session_id)
-        player = get_dict(save, "user_object", "userInfo", "player") if save else {}
-        res = get_dict(save, "user_object", "userInfo", "world", "resources") if save else {}
-        world_name = (get_dict(save, "user_object", "userInfo").get("worldName")
-                      if save else None) or acc.island_name
-        rows.append({
-            "id": acc.id,
-            "username": acc.username,
-            "island_name": world_name,
-            "session_id": acc.session_id,
-            "role": acc.role,
-            "is_suspended": bool(acc.is_suspended),
-            "created_at": acc.created_at.strftime("%Y-%m-%d %H:%M") if acc.created_at else "-",
-            "has_save": save is not None,
-            "uid": player.get("uid"),
-            "level": player.get("level"),
-            "xp": player.get("xp"),
-            "cash": player.get("cash"),
-            "coins": res.get("coins"),
-            "wood": res.get("wood"),
-            "oil": res.get("oil"),
-            "iron": res.get("iron"),
-            "energy": player.get("energy"),
-            "energyMax": player.get("energyMax"),
-        })
-    return Response(json.dumps({"users": rows}, default=lambda o: '<not serializable>'),
-                    mimetype="application/json")
-
-
-@app.route("/admin/users/<int:account_id>/suspend", methods=['POST'])
-def admin_user_suspend(account_id):
-    acc = db.session.get(auth_engine.Account, account_id)
-    if acc is None:
-        return Response(json.dumps({"error": "User not found"}), status=404, mimetype="application/json")
-    data = request.get_json(silent=True) or {}
-    if "suspended" in data:
-        acc.is_suspended = bool(data["suspended"])
-    else:
-        acc.is_suspended = not bool(acc.is_suspended)
-    db.session.commit()
-    return Response(json.dumps({"ok": True, "is_suspended": acc.is_suspended}), mimetype="application/json")
-
-
-@app.route("/admin/users/<int:account_id>/role", methods=['POST'])
-def admin_user_role(account_id):
-    acc = db.session.get(auth_engine.Account, account_id)
-    if acc is None:
-        return Response(json.dumps({"error": "User not found"}), status=404, mimetype="application/json")
-    data = request.get_json(silent=True) or {}
-    new_role = (data.get("role") or "").strip().lower()
-    if new_role not in ("admin", "player"):
-        return Response(json.dumps({"error": "Invalid role"}), status=400, mimetype="application/json")
-    me = _current_account()
-    if me is not None and me.id == acc.id and new_role != "admin":
-        return Response(json.dumps({"error": "Cannot demote yourself"}), status=400, mimetype="application/json")
-    acc.role = new_role
-    db.session.commit()
-    return Response(json.dumps({"ok": True, "role": acc.role}), mimetype="application/json")
-
-
-@app.route("/admin/users/<int:account_id>/edit", methods=['POST'])
-def admin_user_edit(account_id):
-    acc = db.session.get(auth_engine.Account, account_id)
-    if acc is None:
-        return Response(json.dumps({"error": "User not found"}), status=404, mimetype="application/json")
-    data = request.get_json(silent=True) or {}
-    island_name = (data.get("island_name") or "").strip()
-    new_password = data.get("password") or ""
-
-    if island_name:
-        acc.island_name = island_name[:auth_engine.MAX_ISLAND_NAME_LENGTH]
-    if new_password:
-        if len(new_password) < auth_engine.MIN_PASSWORD_LENGTH:
-            return Response(json.dumps({"error": f"Password min {auth_engine.MIN_PASSWORD_LENGTH} chars"}),
-                            status=400, mimetype="application/json")
-        acc.set_password(new_password)
-
-    save = _find_save_for_account(acc)
-    if save is not None:
-        if island_name:
-            save["user_object"]["userInfo"]["worldName"] = acc.island_name
-        player = save["user_object"]["userInfo"]["player"]
-        for field in ("level", "energy", "energyMax"):
-            if data.get(field) not in (None, ""):
-                player[field] = int(data[field])
-        if data.get("energy") not in (None, ""):
-            save["user_object"]["userInfo"]["world"]["resources"]["energy"] = int(data["energy"])
-        store_session(save)
-        _sync_active_session_if_matching(save)
-
-    db.session.commit()
-    return Response(json.dumps({"ok": True}), mimetype="application/json")
-
-
-@app.route("/admin/users/<int:account_id>/gift", methods=['POST'])
-def admin_user_gift(account_id):
-    acc = db.session.get(auth_engine.Account, account_id)
-    if acc is None:
-        return Response(json.dumps({"error": "User not found"}), status=404, mimetype="application/json")
-    save = _find_save_for_account(acc)
-    if save is None:
-        return Response(json.dumps({"error": "User has no save yet (must open game once first)"}),
-                        status=400, mimetype="application/json")
-
-    data = request.get_json(silent=True) or {}
-    player = save["user_object"]["userInfo"]["player"]
-    res = save["user_object"]["userInfo"]["world"]["resources"]
-
-    for key in ("cash", "energy"):
-        val = int(data.get(key) or 0)
-        if val:
-            player[key] = int(player.get(key, 0)) + val
-    for key in ("coins", "wood", "oil", "iron"):
-        val = int(data.get(key) or 0)
-        if val:
-            res[key] = int(res.get(key, 0)) + val
-
-    item_code = (data.get("item_code") or "").strip()
-    item_count = int(data.get("item_count") or 0)
-    if item_code and item_count > 0:
-        inv = player.setdefault("inventory", {}).setdefault("items", {})
-        inv[item_code] = int(inv.get(item_code, 0)) + item_count
-
-    store_session(save)
-    _sync_active_session_if_matching(save)
-    return Response(json.dumps({"ok": True}), mimetype="application/json")
-
-
-@app.route("/admin/users/<int:account_id>/delete", methods=['POST'])
-def admin_user_delete(account_id):
-    acc = db.session.get(auth_engine.Account, account_id)
-    if acc is None:
-        return Response(json.dumps({"error": "User not found"}), status=404, mimetype="application/json")
-    sid = acc.session_id
-    db.session.delete(acc)
-    if sid:
-        sess_model = app.session_interface.sql_session_model
-        rec = sess_model.query.filter_by(session_id=sid).first()
-        if rec is not None:
-            db.session.delete(rec)
-    db.session.commit()
-    return Response(json.dumps({"ok": True}), mimetype="application/json")
-
-
-@app.route("/admin/bots.json", methods=['GET'])
-def admin_bots_json():
-    return Response(json.dumps(bot_engine.get_bots_status()), mimetype="application/json")
-
-
-@app.route("/admin/bots/toggle", methods=['POST'])
-def admin_bots_toggle():
-    cfg = bot_engine.get_bot_config()
-    cfg.enabled = not cfg.enabled
-    db.session.commit()
-    return Response(json.dumps({"ok": True, "enabled": cfg.enabled}), mimetype="application/json")
-
-
-@app.route("/admin/bots/trigger", methods=['POST'])
-def admin_bots_trigger():
-    res = bot_engine.run_bot_invasions(force=True, announce=True)
-    return Response(json.dumps({"ok": True, **res}), mimetype="application/json")
 
 
 @app.route("/save-editor", methods=['GET'])
@@ -1304,19 +1068,28 @@ def flashFile():
     # unexpected shape we serve it unmodified, exactly as before.
     base_url = request.host_url  # e.g. "http://127.0.0.1:5005/"
     if base_url not in _patched_swf_cache:
+        if len(_patched_swf_cache) >= 4:
+            _patched_swf_cache.clear()
         swf_path = os.path.join(base_path(), "assets", GAME_SWF)
         try:
             with open(swf_path, "rb") as swf_file:
-                _patched_swf_cache[base_url] = swf_patch.patch_base_path(swf_file.read(), base_url)
+                patched_bytes = swf_patch.patch_base_path(swf_file.read(), base_url)
+            etag = f'"{hashlib.sha1(patched_bytes).hexdigest()[:16]}"'
+            _patched_swf_cache[base_url] = (patched_bytes, etag)
             print("Patched SWF BASE_PATH ->", base_url)
         except (OSError, swf_patch.SwfPatchError) as error:
             print("WARNING: serving the SWF unpatched:", error)
-            _patched_swf_cache[base_url] = None
+            _patched_swf_cache[base_url] = (None, None)
 
-    patched = _patched_swf_cache[base_url]
+    patched, etag = _patched_swf_cache[base_url]
     if patched is None:
         return send_from_directory_mod("assets", GAME_SWF)
-    return Response(patched, mimetype="application/x-shockwave-flash")
+    if etag and request.headers.get("If-None-Match") == etag:
+        return Response(status=304, headers={"ETag": etag})
+    resp = Response(patched, mimetype="application/x-shockwave-flash")
+    if etag:
+        resp.headers["ETag"] = etag
+    return resp
 
 
 @app.route("/gameSettings.xml")
@@ -1650,6 +1423,21 @@ def amf_batch(batch):
 @app.route('/files/empire-s.assets.zgncdn.com/assets/109338/127.0.0.1flashservices/gateway.php', methods=['POST'])
 @app.route('/flashservices/gateway.php', methods=['POST'])
 def post_gateway():
+    acc = _current_account()
+    if acc is not None and acc.is_suspended:
+        resp_msg = remoting.decode(request.data)
+        suspended_resps = [
+            {"errorType": 1, "errorData": "Account suspended", "userId": 1, "metadata": {"newPVE": 0}, "data": None}
+            for _ in amf_batch(resp_msg.bodies[0][1].body[1])
+        ]
+        emsg = remoting.Envelope(resp_msg.amfVersion)
+        emsg[resp_msg.bodies[0][0]] = remoting.Response({
+            "serverTime": datetime.now().timestamp(),
+            "errorType": 0,
+            "data": suspended_resps,
+        })
+        return Response(remoting.encode(emsg).getvalue(), mimetype='application/x-amf')
+
     print("Gateway:")
     print(repr(request))
     # print("Data:")
@@ -1666,7 +1454,8 @@ def post_gateway():
                 resps.append(user_response())
             except InvalidSaveException as error:
                 print('Handling InvalidSaveException error:', error)
-                # return make_response(redirect('/save-editor')) #can't do it here
+                resps.append({"errorType": 1, "errorData": str(error), "userId": 1,
+                              "metadata": {"newPVE": 0}, "data": None})
 
         elif reqq.functionName == 'DataServicesService.getRequestFriends':
             resps.append(friend_response())
@@ -1719,7 +1508,8 @@ def post_gateway():
         elif reqq.functionName == 'WorldService.fullScreen':
             resps.append(full_screen_response())
         elif reqq.functionName == 'WorldService.viewZoom':
-            resps.append(view_zoom_response(reqq.params[0].get('zoom')))
+            zoom_arg = reqq.params[0].get('zoom') if reqq.params and isinstance(reqq.params[0], dict) else (reqq.params[0] if reqq.params else None)
+            resps.append(view_zoom_response(zoom_arg))
         elif reqq.functionName == 'WorldService.loadWorld':
             resps.append(load_world_response(reqq.params))
         elif reqq.functionName == 'VisitorService.help':
@@ -1923,7 +1713,7 @@ def post_gateway():
         elif reqq.functionName == 'DataServicesService.getRecommendedNeighbors':
             resps.append(dummy_response())
         elif reqq.functionName == 'WorldService.openDialog':
-            resps.append(dummy_response())
+            resps.append(open_dialog_response(reqq.params))
         elif reqq.functionName == 'UserService.promoAction':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.purchaseAmmoRefill':
@@ -1943,17 +1733,17 @@ def post_gateway():
         elif reqq.functionName == 'PVPService.slotMachineSpinBuy':
             resps.append(dummy_response())
         elif reqq.functionName == 'PVPService.immunityExtend':
-            resps.append(dummy_response())
+            resps.append(immunity_response(reqq.params, extend=True))
         elif reqq.functionName == 'PVPService.immunityStart':
-            resps.append(dummy_response())
+            resps.append(immunity_response(reqq.params, extend=False))
         elif reqq.functionName == 'PVPService.occupationPlace':
             resps.append(occupation_place_response(reqq.params))
         elif reqq.functionName == 'PVPService.pillage':
             resps.append(pillage_response(reqq.params))
         elif reqq.functionName == 'UserService.doFavQuest':
-            resps.append(dummy_response())
+            resps.append(fav_quest_response(reqq.params))
         elif reqq.functionName == 'UserService.doSeenQuestNotification':
-            resps.append(dummy_response())
+            resps.append(seen_quest_notification_response(reqq.params))
         elif reqq.functionName == 'UserService.questTreeReset':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.questTreeSetMode':
@@ -1975,7 +1765,7 @@ def post_gateway():
         elif reqq.functionName == 'WorldService.removeExtraWorldBuildings':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.setTitanName':
-            resps.append(dummy_response())
+            resps.append(set_titan_name_response(reqq.params))
         elif reqq.functionName == 'RequestService.allianceInviteRequest':
             resps.append(dummy_response())
         elif reqq.functionName == 'RequestService.allianceJoinRequest':
@@ -2007,13 +1797,13 @@ def post_gateway():
         elif reqq.functionName == 'WorldService.select':
             resps.append(select_response(reqq.params[0]))
         elif reqq.functionName == 'UserService.setCommandoAnimationDone':
-            resps.append(dummy_response())
+            resps.append(animation_done_response("commando", reqq.params))
         elif reqq.functionName == 'UserService.setCurrentCampaign':
-            resps.append(dummy_response())
+            resps.append(set_current_campaign_response(reqq.params))
         elif reqq.functionName == 'PVPService.setDefenderComment':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.setEnergiserAnimationDone':
-            resps.append(dummy_response())
+            resps.append(animation_done_response("energiser", reqq.params))
         elif reqq.functionName == 'UserService.setFBCreditParticipation':
             resps.append(dummy_response())
         elif reqq.functionName == 'PVPService.setInvasionComment':
@@ -2021,13 +1811,13 @@ def post_gateway():
         elif reqq.functionName == 'PVPService.setStrikeTeamComment':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.setTag':
-            resps.append(dummy_response())
+            resps.append(set_tag_response(reqq.params))
         elif reqq.functionName == 'UserService.spend':
             resps.append(dummy_response())
         elif reqq.functionName == 'DeathMatchService.loadBattle':
             resps.append(dummy_response())
         elif reqq.functionName == 'WorldService.startMayhemEvent':
-            resps.append(dummy_response())
+            resps.append(start_mayhem_response(reqq.params))
         elif reqq.functionName == 'MiniGameService.loadGame':
             resps.append(dummy_response())
         elif reqq.functionName == 'MiniGameService.stop':
@@ -2037,7 +1827,7 @@ def post_gateway():
         elif reqq.functionName == 'UserService.superOreOrder':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.setSurvivalModeToaster':
-            resps.append(dummy_response())
+            resps.append(survival_toaster_response(reqq.params))
         elif reqq.functionName == 'UserService.treasureVaultSpin':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.unitDropRevealAll':
@@ -2049,14 +1839,12 @@ def post_gateway():
         elif reqq.functionName == 'UserService.buyUnlimitedEnergy':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.unlockResource':
-            resps.append(dummy_response())
+            resps.append(unlock_resource_response(reqq.params))
         elif reqq.functionName == 'DominationModeService.updateDefenseForce':
             resps.append(dummy_response())
         elif reqq.functionName == 'WorldService.upgradeResearchBuilding':
             resps.append(dummy_response())
         elif reqq.functionName == 'UserService.upgradeState':
-            resps.append(dummy_response())
-        elif reqq.functionName == 'UserService.useItem':
             resps.append(dummy_response())
         elif reqq.functionName == 'PVPService.useStrikeTeam':
             resps.append(dummy_response())
@@ -2637,12 +2425,22 @@ def neighbor_invader_response(uid):
     return neigbor_invader_response
 
 
-def neighbor_repel_challenge_response(params):
-    [save] = [save for save in get_saves() if
-              str(save['user_object']["userInfo"]["player"]["uid"]) == str(params[0])]
+def _find_save_by_uid(uid):
+    uid_s = str(uid)
+    for save in get_saves():
+        if str(save.get('user_object', {}).get("userInfo", {}).get("player", {}).get("uid")) == uid_s:
+            return save
+    return None
 
-    neigbor_invader_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
-                        "data": next((invader_entry(k[1:] + "_" + str(params[0])) for k, v in save['user_object']["pvp"]["invaders"].items() if k == "u" + str(params[1])), None)}
+
+def neighbor_repel_challenge_response(params):
+    save = _find_save_by_uid(params[0]) if params else None
+    invaders = save['user_object']["pvp"]["invaders"] if save else {}
+    target_key = "u" + str(params[1]) if len(params) > 1 else ""
+    neigbor_invader_response = {
+        "errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
+        "data": next((invader_entry(k[1:] + "_" + str(params[0])) for k, v in invaders.items() if k == target_key), None)
+    }
     return neigbor_invader_response
 
 
@@ -2650,7 +2448,7 @@ def accept_friend_repel_response(invader_uid):
     accept_friend_repel_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
                         "data": []}
 
-    del session['user_object']["pvp"]["invaders"]["u" + invader_uid]
+    session['user_object']["pvp"]["invaders"].pop("u" + str(invader_uid), None)
     return accept_friend_repel_response
 
 
@@ -2658,7 +2456,9 @@ def reject_friend_repel_response(invader_uid):
     reject_friend_repel_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
                         "data": []}
 
-    del session['user_object']["pvp"]["invaders"]["u" + str(invader_uid)]["dID"]
+    inv = session['user_object']["pvp"]["invaders"].get("u" + str(invader_uid))
+    if isinstance(inv, dict):
+        inv.pop("dID", None)
     return reject_friend_repel_response
 
 
@@ -2815,7 +2615,7 @@ def perform_world_response(params):
     # print("next_click_state:", repr(next_click_state))
     meta = {"newPVE": 0}
     print(step)
-    if step in ["setState", "clear", "move", "speedUp", "add", "list", "remove", "staffPosition"] and \
+    if step in ["setState", "clear", "move", "speedUp", "add", "list", "remove", "staffPosition", "decoCrewBuyOnce", "sell", "randomRewards"] and \
             not any(e['id'] == id for e in session['user_object']["userInfo"]["world"]["objects"]):
         # client can refer to an object that is already gone (e.g. double click); don't crash the request
         print("WARNING: Object", id, "not found for", step + ". Ignoring.")
@@ -2826,24 +2626,38 @@ def perform_world_response(params):
     if step == "setState":
         if lookup_object(id)["referenceItem"] is None and reference_item is not None:
             ref_item = lookup_item_by_code(reference_item.split(":")[0])
-            if item_name == "Mastery Factory 01" and int(ref_item.get("masteryTokenCost","0"))> 0:
-                session['user_object']["userInfo"]["player"]["inventory"]["items"]["VTK"] -= int(ref_item["masteryTokenCost"])
+            if item_name == "Mastery Factory 01" and int(ref_item.get("masteryTokenCost", "0")) > 0:
+                items_inv = session['user_object']["userInfo"]["player"]["inventory"]["items"]
+                if "VTK" in items_inv:
+                    items_inv["VTK"] = max(0, items_inv["VTK"] - int(ref_item["masteryTokenCost"]))
             else:
-                costs = ref_item.get("cost")
+                costs = ref_item.get("cost") or {}
                 do_costs({k: v for k, v in costs.items() if k != "-cash"})
         lookup_object(id)["referenceItem"] = reference_item
 
     if step == "clear":
-        session['user_object']["userInfo"]["world"]["objects"].remove(lookup_object(id))
+        obj = lookup_object(id)
+        try:
+            obj_item = lookup_item_by_name(obj.get("itemName"))
+            handle_quest_progress(meta, all_lambda(progress_action("clear"), progress_match_filters(obj_item)))
+        except Exception:
+            pass
+        session['user_object']["userInfo"]["world"]["objects"].remove(obj)
         print("Object", id, "removed")
 
     if step == "move":
-        lookup_object(id)["position"] = position
+        obj = lookup_object(id)
+        obj["position"] = position
+        try:
+            obj_item = lookup_item_by_name(obj.get("itemName"))
+            handle_quest_progress(meta, all_lambda(progress_action("move"), progress_match_filters(obj_item)))
+        except Exception:
+            pass
         print("Object", id, "moved to", position)
 
     if step == "place":
         if not from_inventory:
-            costs = lookup_item_by_name(item_name).get("cost")
+            costs = lookup_item_by_name(item_name).get("cost") or {}
             if "-unitClass" in lookup_item_by_name(item_name):
                 do_costs({k: v for k, v in costs.items() if k == "-cash"})
             else:
@@ -2885,13 +2699,20 @@ def perform_world_response(params):
         refund_market_order(market)
 
     if step == "sell":
-        for i in range(len(session['user_object']["userInfo"]["world"]["objects"])):
-            if session['user_object']["userInfo"]["world"]["objects"][i]['position'] == position:
-                del session['user_object']["userInfo"]["world"]["objects"][i]
+        objs = session['user_object']["userInfo"]["world"]["objects"]
+        for i, obj in enumerate(objs):
+            if obj.get('id') == id or obj.get('position') == position:
+                try:
+                    sold_item = lookup_item_by_name(obj.get("itemName"))
+                    cost_coins = int(str((sold_item.get("cost") or {}).get("-coins", "0")).split("|")[0])
+                    if cost_coins > 0:
+                        refund = max(1, round(cost_coins * 0.05))
+                        res = session['user_object']["userInfo"]["world"]["resources"]
+                        res["coins"] = res.get("coins", 0) + refund
+                except Exception:
+                    pass
+                del objs[i]
                 break
-        #TODO cost for selling
-        # list1 = session['user_object']["userInfo"]["world"]["objects"]
-        # session['user_object']["userInfo"]["world"]["objects"] = list(filter(lambda i: i['position'] != position), list1)
 
     if step == "staffPosition":
         crewTemplate = lookup_crew_template(item_name)
@@ -2899,7 +2720,7 @@ def perform_world_response(params):
         decoration = lookup_object(id)
 
         # TODO Crew index position is given, but not used.
-        position_index = index_ref['index']
+        position_index = index_ref.get('index') if isinstance(index_ref, dict) else None
 
         current_crew = decoration.get("crewInfo", [])
         new_crew = current_crew + ["-1"]
@@ -3021,8 +2842,12 @@ def random_fleet_challenge_response(host_uid):
     #     "hp": None
     # }
 
-    [save] = [save for save in get_saves() if str(save['user_object']["userInfo"]["player"]["uid"]) == str(host_uid)]
-    defender_fleet = save['user_object']["pvp"]["invaders"]["u" + str(get_zid())]["defender_fleet"]
+    save = _find_save_by_uid(host_uid)
+    if save is None:
+        return {"errorType": 1, "errorData": "Host save not found", "userId": 1,
+                "metadata": {"newPVE": 0}, "data": None}
+    inv_entry = save['user_object']["pvp"]["invaders"].get("u" + str(get_zid()), {})
+    defender_fleet = inv_entry.get("defender_fleet") or [format_player_fleet("U01")]
 
     subtype = lookup_item_by_code(defender_fleet[0].split(',')[0])["-subtype"]
 
@@ -3101,11 +2926,11 @@ def random_enemy_fleet_challenge_response(enemy_fleet_id):
     placeholder_fleet = [format_player_fleet("PT24"), format_player_fleet("PT23"), format_player_fleet("PT02"), format_player_fleet("PT22"), format_player_fleet("PT12")]
 
     if len(enemy_fleet_id.split("_")) <= 2:
-        attacker_fleet = session['user_object']["pvp"]["invaders"]["u" + enemy_fleet_id.split("_")[1]].get('attacker_fleet', placeholder_fleet)
+        attacker_fleet = session['user_object']["pvp"]["invaders"].get("u" + enemy_fleet_id.split("_")[1], {}).get('attacker_fleet', placeholder_fleet)
     else:
-        [save] = [save for save in get_saves() if
-                  str(save['user_object']["userInfo"]["player"]["uid"]) == str(enemy_fleet_id.split("_")[2])]
-        attacker_fleet = save['user_object']["pvp"]["invaders"]["u" + enemy_fleet_id.split("_")[1]].get('attacker_fleet', placeholder_fleet)
+        save = _find_save_by_uid(enemy_fleet_id.split("_")[2])
+        inv_map = save['user_object']["pvp"]["invaders"] if save else {}
+        attacker_fleet = inv_map.get("u" + enemy_fleet_id.split("_")[1], {}).get('attacker_fleet', placeholder_fleet)
 
     subtype = lookup_item_by_code(attacker_fleet[0].split(',')[0])["-subtype"]
 
@@ -3162,7 +2987,10 @@ def load_challenge_response(param):
 def occupation_place_response(params):
     cancel_unstarted_invasions()
 
-    [save] = [save for save in get_saves() if str(save['user_object']["userInfo"]["player"]["uid"]) == str(params[0])]
+    save = _find_save_by_uid(params[0]) if params else None
+    if save is None:
+        return {"errorType": 1, "errorData": "Target world not found", "userId": 1,
+                "metadata": {"newPVE": 0}, "data": []}
     occupied_objects = lookup_objects_save_by_position(save, params[1], params[2], 5)
     # todo defenders from larger area?
     # occupied_objects_double = lookup_objects_save_by_position(save, params[1] - 3, params[2] - 3, 11)
@@ -3200,19 +3028,16 @@ def occupation_place_response(params):
 
 
 def pillage_response(params):
-    [save] = [save for save in get_saves() if str(save['user_object']["userInfo"]["player"]["uid"]) == str(params[0])]
-    # occupied_objects = lookup_objects_save_by_position(save, params[1], params[2], 5)
-    # occupied_items = [lookup_item_by_name(e["itemName"]) for e in occupied_objects]
-    # defense_units = [e for e in occupied_items if "unit" in e]
-    # defense_units.sort(key=lambda e: int(e["unit"].get("-strength", "1000")), reverse=True)
-    # defense_units = defense_units[:5]
+    save = _find_save_by_uid(params[0]) if params else None
+    meta = {"newPVE": 0}
+    if save is not None:
+        inv = save['user_object']["pvp"]["invaders"].get("u" + str(get_zid()))
+        if isinstance(inv, dict):
+            inv["pillTS"] = datetime.now().timestamp()
+            store_session(save)
+        handle_quest_progress(meta, progress_action("pillage"))
 
-    save['user_object']["pvp"]["invaders"]["u" + str(get_zid())]["pillTS"] = datetime.now().timestamp()
-    store_session(save)
-
-    pillage_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
-                      "data": []}
-    return pillage_response
+    return {"errorType": 0, "userId": 1, "metadata": meta, "data": []}
 
 
 
@@ -3260,9 +3085,134 @@ def stream_publish_response(params):
 
 
 def stop_mayhem_response():
-    stop_mayhem_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
-                            "data": []}
-    return stop_mayhem_response
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    if isinstance(player, dict):
+        player["m_mayhemEvents"] = []
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def start_mayhem_response(params):
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    if isinstance(player, dict) and params:
+        events = player.setdefault("m_mayhemEvents", [])
+        if not isinstance(events, list):
+            events = []
+            player["m_mayhemEvents"] = events
+        events.append({"event": params[0], "startedAt": int(datetime.now().timestamp())})
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def open_dialog_response(params):
+    meta = {"newPVE": 0}
+    handle_quest_progress(meta, progress_action("openDialog"))
+    return {"errorType": 0, "userId": 1, "metadata": meta, "data": []}
+
+
+def immunity_response(params, extend=False):
+    meta = {"newPVE": 0}
+    uo = session.get('user_object') or {}
+    pvp = uo.setdefault("pvp", {})
+    imm = pvp.setdefault("immunity", [])
+    if not isinstance(imm, list):
+        imm = []
+        pvp["immunity"] = imm
+    now_ts = datetime.now().timestamp()
+    hours = 18
+    if params and isinstance(params[0], dict):
+        try:
+            hours = max(1, int(params[0].get("hours") or params[0].get("duration") or 18))
+        except (TypeError, ValueError):
+            hours = 18
+    end_ts = now_ts + hours * 3600
+    if extend and imm and isinstance(imm[-1], dict):
+        prev_end = float(imm[-1].get("endTime", now_ts) or now_ts)
+        imm[-1]["endTime"] = max(prev_end, now_ts) + hours * 3600
+    else:
+        imm.append({"startTime": now_ts, "endTime": end_ts})
+    handle_quest_progress(meta, progress_action("startImmunity"))
+    return {"errorType": 0, "userId": 1, "metadata": meta, "data": {"immunity": imm}}
+
+
+def fav_quest_response(params):
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    starred = player.setdefault("starredQuests", [])
+    if params and isinstance(starred, list):
+        qname = params[0] if isinstance(params[0], str) else (params[0].get("name") if isinstance(params[0], dict) else None)
+        fav = params[1] if len(params) > 1 else True
+        if qname:
+            if fav and qname not in starred:
+                starred.append(qname)
+            elif not fav and qname in starred:
+                starred.remove(qname)
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def seen_quest_notification_response(params):
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    seen = player.setdefault("seenQuests", [])
+    if params and isinstance(seen, list):
+        qname = params[0] if isinstance(params[0], str) else (params[0].get("name") if isinstance(params[0], dict) else None)
+        if qname and qname not in seen:
+            seen.append(qname)
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def set_titan_name_response(params):
+    ui = session.get('user_object', {}).get("userInfo", {})
+    if params and isinstance(ui, dict):
+        name = str(params[0] or "Titan").strip()[:32]
+        if name:
+            ui["titanName"] = name
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def set_current_campaign_response(params):
+    world = session.get('user_object', {}).get("userInfo", {}).get("world", {})
+    if params and isinstance(world, dict):
+        camp = world.setdefault("campaign", {})
+        if isinstance(camp, dict):
+            camp["current"] = str(params[0])
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def animation_done_response(kind, params):
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    if isinstance(player, dict):
+        if kind == "energiser":
+            player["energiserEventFinished"] = True
+        elif kind == "commando":
+            player["commandoAnimationDone"] = True
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def set_tag_response(params):
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    tags = player.setdefault("tags", {})
+    if isinstance(tags, dict) and params:
+        if len(params) >= 2:
+            tags[str(params[0])] = params[1]
+        elif isinstance(params[0], dict):
+            tags.update(params[0])
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def survival_toaster_response(params):
+    player = session.get('user_object', {}).get("userInfo", {}).get("player", {})
+    if isinstance(player, dict) and params:
+        try:
+            player["lastSurvialModeToaster"] = int(params[0])
+        except (TypeError, ValueError):
+            player["lastSurvialModeToaster"] = int(datetime.now().timestamp())
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
+
+
+def unlock_resource_response(params):
+    uo = session.get('user_object') or {}
+    unlocked = uo.setdefault("unlockedResource", {})
+    if isinstance(unlocked, dict) and params:
+        res_name = str(params[0])
+        unlocked[res_name] = int(params[1]) if len(params) > 1 else 1
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
 
 
 def save_options_response(options):
@@ -3316,24 +3266,23 @@ def load_world_response(params):
             if "titanName" in allies[str(params[0])]:
                 ally["titanName"] = allies[str(params[0])]["titanName"]
         else:
-            [save] = [save for save in get_saves() if str(save['user_object']["userInfo"]["player"]["uid"]) == str(params[0])]
-            ally["world"]["objects"] = save['user_object']["userInfo"]["world"].get("objects", [])
-            ally["world"]["roadData"] = save['user_object']["userInfo"]["world"].get("roadData", [])
-            ally["expansions"] = save['user_object']["userInfo"]["player"].get("expansions", {"data": [0,0,0,0,805306368,6291456,49152,0,0,0,0]})
-            ally["worldName"] = save['user_object']["userInfo"].get("worldName", "Empire")
-            ally["titanName"] = save['user_object']["userInfo"].get("titanName", "Titan")
-            ally["pvpInvaders"] = (save['user_object'].get("pvp") or {}).get("invaders", {"pve": {"quest": True}})
+            save = _find_save_by_uid(params[0])
+            if save is not None:
+                ally["world"]["objects"] = save['user_object']["userInfo"]["world"].get("objects", [])
+                ally["world"]["roadData"] = save['user_object']["userInfo"]["world"].get("roadData", [])
+                ally["expansions"] = save['user_object']["userInfo"]["player"].get("expansions", {"data": [0,0,0,0,805306368,6291456,49152,0,0,0,0]})
+                ally["worldName"] = save['user_object']["userInfo"].get("worldName", "Empire")
+                ally["titanName"] = save['user_object']["userInfo"].get("titanName", "Titan")
+                ally["pvpInvaders"] = (save['user_object'].get("pvp") or {}).get("invaders", {"pve": {"quest": True}})
+                imm_list = (save['user_object'].get("pvp") or {}).get("immunity") or []
+                now_ts = datetime.now().timestamp()
+                active_ends = [float(e.get("endTime", 0) or 0) for e in imm_list if isinstance(e, dict) and float(e.get("endTime", 0) or 0) > now_ts]
+                ally_imm_exp = int(max(active_ends)) if active_ends else None
+            else:
+                ally_imm_exp = None
 
-        # ally["gf"] = False
-        # ally["yimf"] = ""
-        # ally["novisit"] = False
-        # ally["globalPVP"] = {}
-        # ally["nonFriendInfo"] = {}
-        # ally["untendableObjIDs"] = []
-
-        # ally["world"]["yimf"] = ""
     ally["pvpMode"] = params[2]
-    ally["pvpImmunity"] = {"expTS": None}
+    ally["pvpImmunity"] = {"expTS": locals().get("ally_imm_exp", None)}
     ally["visitorEnergy"] = 5
 
     load_world_response = {"errorType": 0, "userId": 1, "metadata": meta,
@@ -3363,24 +3312,24 @@ def tend_ally_response(params):
 
 def accept_tend_ally_response(params):
     meta = {"newPVE": 0}
-    for item in session['user_object']["visitorHelpRequests"][params[0]].split(","):
-        click_next_state(False, int(item), meta, None, None, playback_tend=True)
+    help_reqs = session['user_object'].setdefault("visitorHelpRequests", {})
+    key = str(params[0]) if params else ""
+    if key in help_reqs and help_reqs[key]:
+        for item in help_reqs[key].split(","):
+            if item:
+                click_next_state(False, int(item), meta, None, None, playback_tend=True)
+        del help_reqs[key]
 
-    del session['user_object']["visitorHelpRequests"][params[0]]
-
-    accept_tend_ally_response = {"errorType": 0, "userId": 1, "metadata": meta,
-                          "data": []}
-    return accept_tend_ally_response
+    return {"errorType": 0, "userId": 1, "metadata": meta, "data": []}
 
 
 def decline_tend_ally_response(params):
     meta = {"newPVE": 0}
+    help_reqs = session['user_object'].setdefault("visitorHelpRequests", {})
+    if params:
+        help_reqs.pop(str(params[0]), None)
 
-    del session['user_object']["visitorHelpRequests"][params[0]]
-
-    decline_tend_ally_response = {"errorType": 0, "userId": 1, "metadata": meta,
-                          "data": []}
-    return decline_tend_ally_response
+    return {"errorType": 0, "userId": 1, "metadata": meta, "data": []}
 
 
 def add_fleet_response(param):
@@ -3424,8 +3373,8 @@ def buy_item(meta, code, amount):
     else:
         # param["useCash"]
         item_inventory = session['user_object']["userInfo"]["player"]["inventory"]["items"]
-        item_inventory[code] = item_inventory.get(code, 0) + 1
-    costs = item.get("cost", {})
+        item_inventory[code] = item_inventory.get(code, 0) + max(1, int(amount))
+    costs = item.get("cost") or {}
     if "-cash" in costs:
         player['cash'] -= get_cash_cost(item, amount)
     else:  # e.g. rare resources bought with coins (RS11-RS15)
@@ -3438,24 +3387,22 @@ def buy_items_response(param):
     meta = {"newPVE": 0}
     resource_Dict = dict(param["itemData"])
     for Res_code in resource_Dict:
-        buy_item(meta, Res_code,resource_Dict[Res_code])
-    buy_items_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
-                      "data": []}
-    return buy_items_response
+        buy_item(meta, Res_code, resource_Dict[Res_code])
+    return {"errorType": 0, "userId": 1, "metadata": meta, "data": []}
 
 
 def use_item_response(param):
     print(param)
+    code = param.get("code") if isinstance(param, dict) else param
     item_inventory = session['user_object']["userInfo"]["player"]["inventory"]["items"]
-    item_inventory[param] -= 1
-    use_item_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
-                      "data": []}
+    if code in item_inventory:
+        if item_inventory[code] > 1:
+            item_inventory[code] -= 1
+        else:
+            del item_inventory[code]
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
 
-    return use_item_response
 
-
-
-# TODO
 def purchase_energy_refill_response(param):
     print(repr(param))
 
@@ -3463,13 +3410,12 @@ def purchase_energy_refill_response(param):
     world = session['user_object']["userInfo"]["world"]
     resources = world['resources']
 
-    player['energy'] += int(player['energyMax']-player['energy'])  # TODO put item in inventory (storable?)
+    missing = max(0, int(player.get('energyMax', 0) - player.get('energy', 0)))
+    player['energy'] = int(player.get('energyMax', 0))
+    resources['energy'] = player['energy']
+    player['cash'] = max(0, int(player.get('cash', 0)) - missing)
 
-    player['cash'] -= int(player['energyMax']-player['energy'])
-
-    purchase_energy_refill_response = {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0},
-                      "data": []}
-    return purchase_energy_refill_response
+    return {"errorType": 0, "userId": 1, "metadata": {"newPVE": 0}, "data": []}
 
 
 def buy_quest_task_response(param):
@@ -3696,18 +3642,19 @@ def load_survival_mode_response(param):
 
 
 def is_continued_survival(param):
-    return "FleetName" in session["fleets"] and \
-           session["fleets"]["FleetName"]["status"] == 4096 and \
-           (param["set"] is None or is_resume_survival())
+    fleet = (session.get("fleets") or {}).get("FleetName")
+    return isinstance(fleet, dict) and \
+           fleet.get("status") == 4096 and \
+           (param.get("set") is None or is_resume_survival())
 
 
 def is_new_wave_survival(param):
-    return param["set"] is None and not param.get("continueGame")
+    return param.get("set") is None and not param.get("continueGame")
 
 
 def is_resume_survival():
-    return session.get("last_battle") and "FleetName" in session["fleets"] and session["fleets"]["FleetName"][
-        "status"] == 4096
+    fleet = (session.get("fleets") or {}).get("FleetName")
+    return bool(session.get("last_battle")) and isinstance(fleet, dict) and fleet.get("status") == 4096
 
 
 # def unit_encode
@@ -3770,47 +3717,7 @@ def server_error_page(error):
     return 'It went wrong', 500
 
 
-def enc_hook(obj):
-    if isinstance(obj, BattleContext):
-        return {
-            "__type__": "BattleContext",
-            "__v__": 1,
-            "map_name": obj.map_name,
-            "island": obj.island,
-            "replaying": obj.replaying,
-        }
-    raise TypeError
-
-def decode_objects(obj):
-    if isinstance(obj, dict) and (obj.get("__type__") == "BattleContext" or obj.get("type") == "BattleContext"): #something odd going on
-        return BattleContext(
-            map_name=obj.get("map_name"),
-            island=obj.get("island"),
-            replaying=obj.get("replaying", False),
-        )
-
-    if isinstance(obj, list):
-        return [decode_objects(x) for x in obj]
-
-    if isinstance(obj, dict):
-        return {k: decode_objects(v) for k, v in obj.items()}
-
-    return obj
-
-_original_init = MsgSpecSerializer.__init__
-
-def serializer_init_patch(self, app, format):
-    _original_init(self, app, format)
-
-    self.encoder = msgspec.msgpack.Encoder(enc_hook=enc_hook)
-    original_decode = self.decode
-
-    def decode_wrapper(data):
-        return decode_objects(original_decode(data))
-
-    self.decode = decode_wrapper
-
-MsgSpecSerializer.__init__ = serializer_init_patch
+session_codec.patch_msgspec_serializer()
 
 
 

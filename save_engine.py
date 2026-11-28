@@ -16,10 +16,7 @@ import logging
 from flask_session.sqlalchemy import SqlAlchemySessionInterface
 from flask_sqlalchemy import SQLAlchemy
 from itsdangerous import want_bytes
-try:
-    import cPickle as pickle
-except ImportError:
-    import pickle
+import session_codec
 
 
 crash_log = True
@@ -166,7 +163,7 @@ def get_all_sessions():
 def decode_save(serialized_save):
     try:
         sess_int: SqlAlchemySessionInterface = current_app.session_interface
-        return sess_int.serializer.decode(serialized_save)
+        return session_codec.decode_session_bytes(sess_int, serialized_save)
     except Exception as e:
         print("Skipping corrupt save")
         print(e)
@@ -183,6 +180,19 @@ def count_sessions():
     return sess_int.sql_session_model.query.count()
 
 
+def get_save_by_session_id(session_id):
+    if not session_id:
+        return None
+    sess_int: SqlAlchemySessionInterface = current_app.session_interface
+    record = sess_int.sql_session_model.query.filter_by(session_id=session_id).first()
+    if record is None:
+        return None
+    save = decode_save(want_bytes(record.data))
+    if save is not None and 'user_object' in save:
+        return enrich_save(save, record)
+    return None
+
+
 def get_saves():
     return [enrich_save(save, record) for record in get_all_sessions() for save in [decode_save(want_bytes(record.data))] if save is not None and 'user_object' in save]
 
@@ -197,9 +207,12 @@ def store_session(save):
     sess_model = sess_int.sql_session_model
     record = sess_model.query.filter_by(
             session_id=save["session_id"]).first()
+    if record is None:
+        return False
 
-    record.data = pickle.dumps(dict(save))
+    record.data = session_codec.encode_session_dict(sess_int, save)
     db.session.commit()
+    return True
 
 
 def validate_save(save, blank_allowed = False):

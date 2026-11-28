@@ -8,7 +8,8 @@ from datetime import datetime
 from flask import current_app, has_request_context, session
 
 import auth_engine
-from game_settings import allies, initial_island
+import session_codec
+from game_settings import lookup_item_by_code
 from save_engine import db, get_saves, store_session
 
 BOT_PROFILES = [
@@ -116,15 +117,10 @@ ENDGAME_NAVY = [
 
 
 def _build_endgame_objects(bot):
-    base = copy.deepcopy(initial_island["objects"])
+    """Build a compact, lag-free endgame fortress island without decorative tree/brick bloat."""
+    base = []
     occupied = set()
     max_id = 10000
-    for o in base:
-        max_id = max(max_id, int(o.get("id", 0) or 0))
-        if o.get("position"):
-            parts = o["position"].split(",")
-            if len(parts) >= 2:
-                occupied.add((parts[0], parts[1]))
 
     def add_obj(name, state, x, y):
         nonlocal max_id
@@ -146,15 +142,15 @@ def _build_endgame_objects(bot):
     idx = 0
     for x in range(34, 82, 4):
         for y in range(56, 78, 4):
-            if idx >= 45:
+            if idx >= 48:
                 break
             add_obj(land_pool[idx % len(land_pool)], "0", x, y)
             idx += 1
 
     nidx = 0
-    for x in range(18, 42, 4):
+    for x in range(18, 46, 4):
         for y in range(84, 96, 4):
-            if nidx >= 12:
+            if nidx >= 15:
                 break
             add_obj(ENDGAME_NAVY[nidx % len(ENDGAME_NAVY)], "0", x, y)
             nidx += 1
@@ -163,18 +159,14 @@ def _build_endgame_objects(bot):
 
 
 def _template_world(bot):
-    src = allies.get(bot.get("template")) or initial_island
-    objs = copy.deepcopy(src.get("objects") or initial_island["objects"])
-    roads = copy.deepcopy(src.get("roads") or [])
-    exp = copy.deepcopy(src.get("expansions") or FULL_EXPANSIONS)
-    return objs, roads, exp
+    return _build_endgame_objects(bot), [], copy.deepcopy(FULL_EXPANSIONS)
 
 
 def _build_bot_save(bot):
     objs, roads, exp = _template_world(bot)
     return {
         "user_object": {
-            "bot_layout_v3": True,
+            "bot_layout_v4": True,
             "userInfo": {
                 "worldName": bot["island_name"],
                 "titanName": "Titan",
@@ -226,7 +218,7 @@ def _repair_bot_save(save, bot):
     uo = save["user_object"]
     ui = uo["userInfo"]
     changed = False
-    if not uo.get("bot_layout_v3"):
+    if not uo.get("bot_layout_v4"):
         objs, roads, exp = _template_world(bot)
         ui["titanName"] = "Titan"
         ui["player"]["expansions"] = exp
@@ -238,15 +230,15 @@ def _repair_bot_save(save, bot):
             "iron": 999999, "uranium": 999999,
         }
         uo["visitorHelpRequests"] = uo.get("visitorHelpRequests") or {}
-        uo["bot_layout_v3"] = True
+        uo["bot_layout_v4"] = True
         changed = True
     return changed
 
 
 def ensure_bot_accounts():
     """Idempotently create the 5 hard bot accounts and their island saves."""
-    import pickle
-    sess_model = current_app.session_interface.sql_session_model
+    sess_int = current_app.session_interface
+    sess_model = sess_int.sql_session_model
     changed = False
     for bot in BOT_PROFILES:
         sid = f"session:bot_{bot['zid']}"
@@ -268,13 +260,15 @@ def ensure_bot_accounts():
 
         rec = sess_model.query.filter_by(session_id=sid).first()
         if rec is None:
-            save_data = pickle.dumps(_build_bot_save(bot))
+            save_data = session_codec.encode_session_dict(sess_int, _build_bot_save(bot))
             db.session.add(sess_model(session_id=sid, data=save_data, expiry=datetime(2099, 1, 1)))
             changed = True
         else:
-            existing = pickle.loads(rec.data)
-            if _repair_bot_save(existing, bot):
-                rec.data = pickle.dumps(existing)
+            existing = session_codec.decode_session_bytes(sess_int, rec.data)
+            if existing is None or _repair_bot_save(existing, bot):
+                if existing is None:
+                    existing = _build_bot_save(bot)
+                rec.data = session_codec.encode_session_dict(sess_int, existing)
                 changed = True
     if changed:
         db.session.commit()
@@ -389,8 +383,17 @@ def get_bots_status():
     cfg = get_bot_config()
     saves = get_saves()
     counts = {b["zid"]: 0 for b in BOT_PROFILES}
+    bot_meta = {}
     for save in saves:
-        invaders = (save["user_object"].get("pvp") or {}).get("invaders") or {}
+        uo = save["user_object"]
+        uid = uo["userInfo"]["player"].get("uid")
+        if uid in BOT_ZIDS:
+            bot_meta[uid] = {
+                "ready": True,
+                "layout_version": "v4" if uo.get("bot_layout_v4") else "legacy",
+                "object_count": len((uo["userInfo"].get("world") or {}).get("objects") or []),
+            }
+        invaders = (uo.get("pvp") or {}).get("invaders") or {}
         for b in BOT_PROFILES:
             if f"u{b['zid']}" in invaders:
                 counts[b["zid"]] += 1
@@ -408,6 +411,9 @@ def get_bots_status():
                 "level": b["level"],
                 "units": b["units"],
                 "active_invasions": counts[b["zid"]],
+                "ready": bot_meta.get(b["zid"], {}).get("ready", False),
+                "layout_version": bot_meta.get(b["zid"], {}).get("layout_version", "missing"),
+                "object_count": bot_meta.get(b["zid"], {}).get("object_count", 0),
             }
             for b in BOT_PROFILES
         ],

@@ -4,6 +4,9 @@ from game_settings import unlock_expansion
 from quest_engine import handle_quest_progress
 from save_engine import create_backup
 
+version = "0.08a.2026_11_03"
+release_date = "Tuesday, 3 November 2026"
+
 
 def migrate(meta, version, target_version):
     if version == "0.02a" and version != target_version:

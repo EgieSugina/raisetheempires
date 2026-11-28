@@ -27,6 +27,17 @@ def read_initial_island():
 game_settings = json.loads(mod_engine.mod.get(game_settings_path)()) if game_settings_path in mod_engine.mod else read_games_settings()
 print("Gamesettings loaded: ",  len(game_settings['settings']), " setting sections loaded")
 
+_ITEMS_BY_NAME = {
+    e['-name']: e
+    for e in game_settings['settings']['items']['item']
+    if '-name' in e
+}
+_ITEMS_BY_CODE = {
+    e['-code']: e
+    for e in game_settings['settings']['items']['item']
+    if '-code' in e
+}
+
 initial_island = json.loads(mod_engine.mod.get(initial_island_path)()) if initial_island_path in mod_engine.mod else read_initial_island()
 print("Initial island template", len(initial_island["objects"]), "objects loaded", len(initial_island["roads"]),
       "roads loaded")
@@ -48,21 +59,19 @@ for key in allies.keys():
 
 
 def lookup_item_by_name(item_name):
-    try:
-        [item] = [e for e in game_settings['settings']['items']['item'] if e['-name'] == item_name]
-        return item
-    except ValueError as e:
+    item = _ITEMS_BY_NAME.get(item_name)
+    if item is None:
         print("ERROR: Could not look up item by name", item_name)
-        raise e
+        raise ValueError(f"Unknown item name: {item_name}")
+    return item
 
 
 def lookup_item_by_code(code):
-    try:
-        [item] = [e for e in game_settings['settings']['items']['item'] if e['-code'] == code]
-        return item
-    except ValueError as e:
+    item = _ITEMS_BY_CODE.get(code)
+    if item is None:
         print("ERROR: Could not look up item by code", code)
-        raise e
+        raise ValueError(f"Unknown item code: {code}")
+    return item
 
 
 def lookup_reference_item(cur_object):
@@ -192,12 +201,12 @@ def lookup_wave(set_name, wave_index):
 
 def replenish_energy():
     player = session['user_object']["userInfo"]["player"]
-    current_energy_max = max(player["energy"], player["energyMax"])  # overfill possible
+    current_energy_max = max(player.get("energy", 0), player.get("energyMax", 100))  # overfill possible
     now = datetime.now().timestamp()
-    energy_replenished = (now - player["lastEnergyCheck"]) // 300
-    player["energy"] = min(player["energy"] + energy_replenished, current_energy_max)
-    # print("Energy now:", now, "lastEnergyCheck", player["lastEnergyCheck"], "inc", (now - player["lastEnergyCheck"]), "till300", (now - player["lastEnergyCheck"]) % 300, "newec",  now - (now - player["lastEnergyCheck"]) % 300  )
-    player["lastEnergyCheck"] = now - (now - player["lastEnergyCheck"] + 1) % 300
+    last_check = player.get("lastEnergyCheck", now)
+    energy_replenished = (now - last_check) // 300
+    player["energy"] = min(player.get("energy", 0) + energy_replenished, current_energy_max)
+    player["lastEnergyCheck"] = now - (now - last_check + 1) % 300
     if energy_replenished != 0:
         print("Energy replenished:", energy_replenished)
 
@@ -206,7 +215,8 @@ def unlock_expansion(index):
     expansions = session['user_object']["userInfo"]["player"]["expansions"]["data"]
 
     i = index >> 5
-    #expansions = expansions + [0 for t in range(i + 1 - len(expansions))]
+    while len(expansions) <= i:
+        expansions.append(0)
     e = index - (i << 5)
     expansions[i] = expansions[i] | 1 << e
 
@@ -215,7 +225,8 @@ def relock_expansion(index):
     expansions = session['user_object']["userInfo"]["player"]["expansions"]["data"]
 
     i = index >> 5
-    #expansions = expansions + [0 for t in range(i + 1 - len(expansions))]
+    if i >= len(expansions):
+        return
     e = index - (i << 5)
     expansions[i] = expansions[i] & ~(1 << e)
 

@@ -266,9 +266,13 @@ def handle_win(baddie_strengths, meta, params, friendlies, friendly_strengths):
                 print("survival won")
             else:
                 print("repel won")
-                del session['user_object']["pvp"]["invaders"]["u" + session["fleets"]["FleetName"]["uid"]]
+                session['user_object']["pvp"]["invaders"].pop("u" + str(session["fleets"]["FleetName"]["uid"]), None)
         elif params.get('name') == "FleetName":
-            [(fleet_name, enemy_fleet)] = [(k, v) for k, v in session['fleets'].items() if isinstance(v, dict) and v.get('name') == "FleetName"]
+            matches = [(k, v) for k, v in session['fleets'].items() if isinstance(v, dict) and v.get('name') == "FleetName"]
+            if not matches:
+                session["battle"] = None
+                return
+            fleet_name, enemy_fleet = matches[0]
             if enemy_fleet["invader"]:
                 if enemy_fleet.get("invaded_uid"):
                     print("neighbor repel with consumable won")
@@ -277,32 +281,49 @@ def handle_win(baddie_strengths, meta, params, friendlies, friendly_strengths):
                     print("survival with consumable won")
                 else:
                     print("repel with consumable won")
-                    del session['user_object']["pvp"]["invaders"]["u" + enemy_fleet['uid']]
+                    session['user_object']["pvp"]["invaders"].pop("u" + str(enemy_fleet['uid']), None)
             else:
                 print("challenge with consumable won")
                 invasion_complete(enemy_fleet['uid'], params, friendlies, friendly_strengths)
         session["battle"] = None
 
 
+def _find_save_by_uid(uid):
+    uid_s = str(uid)
+    for save in get_saves():
+        if str(save.get('user_object', {}).get("userInfo", {}).get("player", {}).get("uid")) == uid_s:
+            return save
+    return None
+
+
 def neighbor_repelled(enemy_fleet):
-    [save] = [save for save in get_saves() if
-              str(save['user_object']["userInfo"]["player"]["uid"]) == str(enemy_fleet.get("invaded_uid"))]
-    save['user_object']["pvp"]["invaders"]["u" + str(enemy_fleet.get("uid"))]["dID"] = get_zid()
-    store_session(save)
+    save = _find_save_by_uid(enemy_fleet.get("invaded_uid"))
+    if save is None:
+        return
+    inv_key = "u" + str(enemy_fleet.get("uid"))
+    inv = save['user_object']["pvp"]["invaders"].get(inv_key)
+    if inv is not None:
+        inv["dID"] = get_zid()
+        store_session(save)
 
 
 def invasion_complete(enemy_fleet_uid, params, friendlies, friendly_strengths):
-    [save] = [save for save in get_saves() if
-              str(save['user_object']["userInfo"]["player"]["uid"]) == str(enemy_fleet_uid)]
-    save['user_object']["pvp"]["invaders"]["u" + str(get_zid())]["status"] = 2
-    save['user_object']["pvp"]["invaders"]["u" + str(get_zid())]["attacker_fleet"] = [format_player_fleet(friendlies[i]["-code"]) for i in get_alive_unit_index(friendly_strengths)]
-    store_session(save)
+    save = _find_save_by_uid(enemy_fleet_uid)
+    if save is None:
+        return
+    inv_key = "u" + str(get_zid())
+    inv = save['user_object']["pvp"]["invaders"].get(inv_key)
+    if inv is not None:
+        inv["status"] = 2
+        inv["attacker_fleet"] = [format_player_fleet(friendlies[i]["-code"]) for i in get_alive_unit_index(friendly_strengths)]
+        store_session(save)
 
 
 def cancel_unstarted_invasions():
+    inv_key = "u" + str(get_zid())
     for save in get_saves():
-        if save['user_object']["pvp"]["invaders"].get("u" + str(get_zid()), {}).get("status") == 1:
-            del save['user_object']["pvp"]["invaders"]["u" + str(get_zid())]
+        if save['user_object']["pvp"]["invaders"].get(inv_key, {}).get("status") == 1:
+            del save['user_object']["pvp"]["invaders"][inv_key]
             store_session(save)
 
 
@@ -982,6 +1003,8 @@ def assign_consumable_response(params):
         if selected_consumable["consumable"].get("-type") != "all":
             if (selected_consumable["consumable"].get("-target") == 'enemy') ^ enemy_turn:
                 live_baddies_index = get_alive_unit_index(baddie_strengths)
+                if not live_baddies_index:
+                    return
                 if targeted:
                     targeted_baddie = int(params["id"])
                 #TODO enemy support heals, accuracy,...
@@ -995,12 +1018,16 @@ def assign_consumable_response(params):
                 target = ('enemy', targeted_baddie)
             else:
                 live_friendly_index = get_alive_unit_index(friendly_strengths)
+                if not live_friendly_index:
+                    return
                 if targeted:
                     targeted_friendly = int(params["id"])
                 elif enemy_turn:
                     targeted_friendly = next(
-                        i for s, i in zip(friendly_strengths, range(len(friendly_strengths))) if
-                        s > 0 and not is_affected_by_consumable(("ally", i), selected_consumable, active_consumables))
+                        (i for s, i in zip(friendly_strengths, range(len(friendly_strengths))) if
+                         s > 0 and not is_affected_by_consumable(("ally", i), selected_consumable, active_consumables)),
+                        live_friendly_index[0]
+                    )
                 else:
                     targeted_friendly = live_friendly_index[
                         round(roll_random_between(0, round(len(live_friendly_index) - 1)))] if len(
@@ -1102,7 +1129,7 @@ def apply_consumable_direct_impact(meta, selected_consumable, targeted_unit, uni
         if units_strengths[targeted_unit] <= 0:
             units_strengths[targeted_unit] = 0  # dead
             print("Enemy unit" if not ally else "Friendly unit", targeted_unit, "down")
-            if ally:
+            if not ally:
                 handle_quest_progress(meta, progress_battle_damage_count("battleKill", 1, {},
                                                                          units[targeted_unit]))
                 doBattleRewards("kill", unit_current_strength, unit_current_strength, 0)
@@ -1114,12 +1141,13 @@ def apply_consumable_direct_impact(meta, selected_consumable, targeted_unit, uni
     else:
         print("Consumable", selected_consumable["-code"], selected_consumable["consumable"].get("-diweapon", ""), "not used to dead " + ("friendly" if ally else "baddie:"), targeted_unit, "di", direct_impact, "damage", damage)
 
-    if "-chipFactor" in selected_consumable["consumable"]:
+    if "-chipFactor" in selected_consumable["consumable"] and targeted_unit in live_index:
         # dead units are removed from battle side so units adjacent to the dead unit are now counted as adjacent to
         # each other for collateral damage
+        target_live_pos = live_index.index(targeted_unit)
         for i in range(len(live_index)):
             collateral_unit_current_strength = units_strengths[live_index[i]]
-            colateral_damage = math.ceil(get_adjacent_factor(live_index.index(targeted_unit), i, len(live_index)) *
+            colateral_damage = math.ceil(get_adjacent_factor(target_live_pos, i, len(live_index)) *
                                          int(selected_consumable["consumable"]["-chipFactor"]) *
                                          int(selected_consumable["consumable"].get("-di", 0)) / 100)
             for a in against:
@@ -1133,7 +1161,7 @@ def apply_consumable_direct_impact(meta, selected_consumable, targeted_unit, uni
             if units_strengths[live_index[i]] <= 0:
                 units_strengths[live_index[i]] = 0  # dead
                 print("Enemy unit" if not ally else "Friendly unit", live_index[i], "down by collateral damage")
-                if ally:
+                if not ally:
                     handle_quest_progress(meta, progress_battle_damage_count("battleKill", 1, {},
                                                                              units[live_index[i]]))
                     doBattleRewards("kill", collateral_unit_current_strength, collateral_unit_current_strength, 0)
@@ -1214,7 +1242,7 @@ def ai_best_attack(player_units, player_units_strengths, baddies, baddies_streng
 
     players_tuple = zip(player_units, player_units_strengths, range(len(player_units)))
     best_units = [ai_best_unit(baddies, baddies_strengths, player_unit, first_random, active_consumables, "enemy") + (i,) for player_unit, strength, i in players_tuple if strength > 0]
-    max_grade = max([grade for baddie_index, grade, player_index in best_units])
+    max_grade = max((grade for baddie_index, grade, player_index in best_units), default=-1)
     best_pairings = [(baddie_index, grade, player_index) for baddie_index, grade, player_index in best_units if grade == max_grade and grade >= 0]
     if best_pairings:
         best_pairing = best_pairings[math.floor(roll_random_between(0, len(best_pairings) - 1) + 0.5) if len(best_pairings) > 1 else 0]  #optional roll
@@ -1225,7 +1253,7 @@ def ai_best_attack(player_units, player_units_strengths, baddies, baddies_streng
 
     baddies_tuple = zip(baddies, baddies_strengths, range(len(baddies)))
     best_units_2 = [ai_best_unit(player_units, player_units_strengths,  baddie, first_random, active_consumables, "ally") + (i,) for baddie, strength, i in baddies_tuple if strength > 0]
-    max_grade_2 = max([grade for player_index, grade, baddie_index  in best_units_2])
+    max_grade_2 = max((grade for player_index, grade, baddie_index in best_units_2), default=-1)
     best_players = [player_index for player_index, grade, baddie_index in best_units_2 if grade == max_grade_2]
     if best_players:
         best_player = best_players[0]
@@ -1399,11 +1427,12 @@ def doBattleRewards(hit_type, max_strength, damage, friendly_max_strength):
         energy = 0
 
     world = session['user_object']["userInfo"]["world"]
-    resources = world['resources']
-    resources['coins'] += coin_amount
-
+    resources = world.get('resources')
     player = session['user_object']["userInfo"]["player"]
-    player['xp'] += xp
+    if not isinstance(resources, dict):
+        return
+    resources['coins'] = resources.get('coins', 0) + coin_amount
+    player['xp'] = player.get('xp', 0) + xp
 
     print("Combat rewards", hit_type ,  "coins:", coin_amount, "(" + str(resources['coins']) + ")")
     if rare_amount:

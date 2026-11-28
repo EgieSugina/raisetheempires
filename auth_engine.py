@@ -188,3 +188,39 @@ class Friendship(db.Model):
     addressee_id = db.Column(db.Integer, nullable=False, index=True)
     status = db.Column(db.String(20), default="pending", nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.now)
+
+
+class ServerControl(db.Model):
+    """Single-row shared control state so game and admin services share shutdown timers."""
+
+    __tablename__ = "server_control"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shutdown_at = db.Column(db.Float, nullable=True)
+    maintenance_banner = db.Column(db.String(255), default="", nullable=False)
+    updated_by = db.Column(db.String(40), default="", nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
+
+
+def get_server_control():
+    row = db.session.get(ServerControl, 1)
+    if row is None:
+        row = ServerControl(id=1, shutdown_at=None, maintenance_banner="", updated_by="")
+        db.session.add(row)
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            row = db.session.get(ServerControl, 1)
+    return row
+
+
+def set_shutdown_at(target_ts, updated_by=""):
+    row = get_server_control()
+    if row is None:
+        return None
+    row.shutdown_at = target_ts
+    row.updated_by = (updated_by or "")[:40]
+    db.session.commit()
+    return row
+

@@ -72,8 +72,13 @@ function inner_getAppFriendIds() {
 
 function inner_onGameLoaded(seen, popp, canvas) {
 	window.__loadingDone = true;
-	document.getElementById("inner_progress_bar").style.width = "100%";
-	document.getElementById("loading_game").style.display = "none";
+	var bar = document.getElementById("inner_progress_bar");
+	if (bar) bar.style.width = "100%";
+	var lg = document.getElementById("loading_game");
+	if (lg) lg.remove();
+	if (typeof window.__onGameReadyDeferred === "function") {
+		window.__onGameReadyDeferred();
+	}
 }
 
 function openInAppPurchaseAPI(gid, snid, snuid, cid, a, b, c) {

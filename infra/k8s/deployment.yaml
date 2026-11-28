@@ -111,6 +111,8 @@ spec:
               value: raisetheempires-prod-secret-2026
             - name: ALLOW_MULTI_INSTANCE
               value: "1"
+            - name: ADMIN_SERVICE_URL
+              value: http://empires-admin
           ports:
             - containerPort: 5005
           resources:
@@ -122,7 +124,7 @@ spec:
               memory: 2Gi
           readinessProbe:
             httpGet:
-              path: /admin/status.json
+              path: /healthz
               port: 5005
             initialDelaySeconds: 10
             periodSeconds: 5
@@ -159,6 +161,68 @@ spec:
     - port: 80
       targetPort: 5005
 ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: empires-admin
+  namespace: raisetheempires
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: empires-admin
+  template:
+    metadata:
+      labels:
+        app: empires-admin
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: transcode-1
+      tolerations:
+        - key: workload
+          operator: Equal
+          value: media
+          effect: NoSchedule
+      containers:
+        - name: empires-admin
+          image: raisetheempires:prod
+          imagePullPolicy: IfNotPresent
+          command: ["python", "admin_server.py", "--host", "0.0.0.0", "--port", "5006"]
+          env:
+            - name: DATABASE_URL
+              value: postgresql+psycopg://empires:empires_prod_2026@postgres:5432/raisetheempires
+            - name: SECRET_KEY
+              value: raisetheempires-prod-secret-2026
+            - name: ALLOW_MULTI_INSTANCE
+              value: "1"
+          ports:
+            - containerPort: 5006
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 5006
+            initialDelaySeconds: 8
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: empires-admin
+  namespace: raisetheempires
+spec:
+  selector:
+    app: empires-admin
+  ports:
+    - port: 80
+      targetPort: 5006
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -172,6 +236,13 @@ spec:
   hostnames:
     - "empireandallies.tsukimi.my"
   rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /admin
+      backendRefs:
+        - name: empires-admin
+          port: 80
     - matches:
         - path:
             type: PathPrefix

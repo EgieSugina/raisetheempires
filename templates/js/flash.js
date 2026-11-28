@@ -1,4 +1,5 @@
 function isFlashEnabled() {
+    if (window.RufflePlayer) return true;
     var flash = false;
     try {
         var fo = new ActiveXObject('ShockwaveFlash.ShockwaveFlash');

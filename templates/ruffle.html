@@ -112,8 +112,7 @@
 			position: fixed;
 			inset: 0;
 			z-index: 29;
-			background: rgba(8, 10, 16, .55);
-			backdrop-filter: blur(3px);
+			background: rgba(8, 10, 16, .62);
 			opacity: 0;
 			pointer-events: none;
 			transition: opacity .22s ease;
@@ -128,9 +127,7 @@
 			width: 300px;
 			max-width: 90vw;
 			z-index: 30;
-			background: rgba(16, 19, 28, .95);
-			backdrop-filter: blur(14px);
-			-webkit-backdrop-filter: blur(14px);
+			background: rgba(16, 19, 28, .97);
 			border-left: 1px solid rgba(255, 255, 255, .12);
 			box-shadow: -12px 0 36px rgba(0, 0, 0, .55);
 			padding: 20px 18px;
@@ -138,11 +135,16 @@
 			flex-direction: column;
 			gap: 16px;
 			transform: translateX(100%);
-			transition: transform .24s cubic-bezier(.22, 1, .36, 1);
+			visibility: hidden;
+			transition: transform .24s cubic-bezier(.22, 1, .36, 1), visibility 0s linear .24s;
 			color: #e6e8eb;
 			font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 		}
-		#drawer.open { transform: translateX(0); }
+		#drawer.open {
+			transform: translateX(0);
+			visibility: visible;
+			transition: transform .24s cubic-bezier(.22, 1, .36, 1);
+		}
 
 		.drawer-head {
 			display: flex;
@@ -366,8 +368,7 @@
 			display: none;
 			align-items: center;
 			justify-content: center;
-			background: rgba(8, 10, 16, .65);
-			backdrop-filter: blur(4px);
+			background: rgba(8, 10, 16, .74);
 			padding: 16px;
 		}
 		#ticket-modal.open, #friends-modal.open { display: flex; }
@@ -462,9 +463,8 @@
 			text-align: center;
 			padding: 28px 24px;
 			border-radius: 12px;
-			background: rgba(12, 14, 20, .72);
+			background: rgba(12, 14, 20, .86);
 			border: 1px solid rgba(255, 255, 255, .12);
-			backdrop-filter: blur(2px);
 		}
 		#loading_card img.logo { width: min(320px, 70vw); height: auto; margin-bottom: 18px; }
 		#loading_message { font-size: 17px; margin: 0 0 14px; text-shadow: 0 1px 3px #000; }
@@ -654,12 +654,12 @@
 		});
 
 		var savedFps = parseInt(localStorage.getItem("rte_fps") || "30", 10);
-		if ([30, 60, 120].indexOf(savedFps) === -1) savedFps = 30;
+		var fpsOrder = [20, 24, 30, 60, 120];
+		if (fpsOrder.indexOf(savedFps) === -1) savedFps = 30;
 		var fpsLbl = document.getElementById("fps-lbl");
 		if (fpsLbl) fpsLbl.textContent = savedFps;
 		document.getElementById("fps-toggle").addEventListener("click", function () {
-			var order = [30, 60, 120];
-			var next = order[(order.indexOf(savedFps) + 1) % order.length];
+			var next = fpsOrder[(fpsOrder.indexOf(savedFps) + 1) % fpsOrder.length];
 			localStorage.setItem("rte_fps", String(next));
 			location.reload();
 		});
@@ -685,7 +685,7 @@
 		(function () {
 			var origFetch = window.fetch;
 			var assetCount = 0;
-			var skipRe = /\/(admin\/status\.json|chat\/|friends\/|support\/)/;
+			var skipRe = /\/(api\/status\.json|admin\/status\.json|chat\/|friends\/|support\/)/;
 			window.fetch = function (input) {
 				if (window.__loadingDone) {
 					window.fetch = origFetch;
@@ -754,7 +754,11 @@
 			drawer.classList.toggle("open", show);
 			backdrop.classList.toggle("open", show);
 		}
-		document.getElementById("menu-toggle").addEventListener("click", function () { toggleDrawer(true); loadChat(); });
+		document.getElementById("menu-toggle").addEventListener("click", function () {
+			toggleDrawer(true);
+			loadChat();
+			loadFriends();
+		});
 		document.getElementById("drawer-close").addEventListener("click", function () { toggleDrawer(false); });
 		backdrop.addEventListener("click", function () { toggleDrawer(false); });
 		document.addEventListener("keydown", function (e) { if (e.key === "Escape") toggleDrawer(false); });
@@ -777,9 +781,9 @@
 			}
 		}, 1000);
 
-		// Keep header world/level and resources (wood, iron, oil, etc.) up to date.
+		// Keep header world/level and shutdown status up to date via lightweight read-only endpoint.
 		function refreshHeaderResources() {
-			fetch("/admin/status.json", {cache: "no-store"})
+			fetch("/api/status.json", {cache: "no-store"})
 				.then(function (res) { return res.ok ? res.json() : null; })
 				.then(function (s) {
 					if (!s) return;
@@ -796,14 +800,20 @@
 		refreshHeaderResources();
 		setInterval(function () {
 			if (!document.hidden) refreshHeaderResources();
-		}, 10000);
+		}, 15000);
 
 		var chatList = document.getElementById("chat-list");
+		var lastChatSig = "";
 		function loadChat() {
 			fetch("/chat/messages.json", {cache: "no-store"})
 				.then(function (r) { return r.ok ? r.json() : null; })
 				.then(function (data) {
 					if (!data || !data.messages) return;
+					var sig = data.messages.map(function (m) {
+						return m.id + ":" + (m.drop ? (m.drop.claims_count + "," + (m.drop.already_claimed ? 1 : 0)) : "");
+					}).join("|");
+					if (sig === lastChatSig) return;
+					lastChatSig = sig;
 					var atBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 30;
 					chatList.innerHTML = "";
 					data.messages.forEach(function (m) {
@@ -892,10 +902,9 @@
 			});
 		}
 
-		loadChat();
 		setInterval(function () {
-			if (drawer.classList.contains("open")) loadChat();
-		}, 3500);
+			if (!document.hidden && drawer.classList.contains("open")) loadChat();
+		}, 4000);
 
 		var ticketModal = document.getElementById("ticket-modal");
 		function loadTickets() {
@@ -1024,87 +1033,66 @@
 			if (!btn) return;
 			fetch("/friends/" + btn.dataset.fid + "/" + btn.dataset.fa, {method: "POST"}).then(loadFriends);
 		});
-		loadFriends();
 
 		(function () {
 			var pill = document.getElementById("mem-pill");
 			var txt = document.getElementById("mem-pill-txt");
-			var frames = 0, lastWin = performance.now(), lowStreak = 0, snoozeUntil = 0;
-			function tick() {
-				if (!document.hidden && window.__loadingDone) frames += 1;
-				requestAnimationFrame(tick);
-			}
-			requestAnimationFrame(tick);
+			var lowStreak = 0, snoozeUntil = 0;
 			document.getElementById("mem-pill-go").addEventListener("click", function () { location.reload(); });
 			document.getElementById("mem-pill-dim").addEventListener("click", function () {
 				snoozeUntil = Date.now() + 300000;
 				pill.classList.remove("show");
 			});
+			// Sample FPS briefly once every 15s instead of running a continuous rAF loop.
 			setInterval(function () {
-				var now = performance.now();
-				var dt = (now - lastWin) / 1000;
-				var fps = dt > 0 ? frames / dt : 30;
-				frames = 0;
-				lastWin = now;
 				if (document.hidden || !window.__loadingDone || Date.now() < snoozeUntil) return;
 				var heapMb = (performance.memory && performance.memory.usedJSHeapSize)
 					? Math.round(performance.memory.usedJSHeapSize / 1048576) : 0;
-				if (fps < 10) lowStreak += 1; else lowStreak = 0;
-				if (lowStreak >= 3 || heapMb > 1100) {
-					txt.textContent = heapMb > 1100
-						? ("Memori tinggi (" + heapMb + " MB) — Refresh Cepat?")
-						: ("FPS turun (~" + Math.round(fps) + " fps) — Refresh Cepat?");
+				if (heapMb > 1100) {
+					txt.textContent = "Memori tinggi (" + heapMb + " MB) — Refresh Cepat?";
 					pill.classList.add("show");
-				}
-			}, 5000);
-		})();
-
-		(function () {
-			var queue = [
-				"/nullassets/game/GeneralAssetGroup_UI.swf",
-				"/nullassets/game/buildings/Buildings_Icons.swf",
-				"/nullassets/game/buildables/Buildables_Icons_0.swf",
-				"/nullassets/game/buildables/Buildables_Icons_1.swf",
-				"/nullassets/game/units/Units_Land_Icons.swf",
-				"/nullassets/game/units/Units_Sea_Icons.swf",
-				"/nullassets/game/units/Units_Air_Icons.swf",
-				"/nullassets/game/units/Units_Icons_01.swf",
-				"/nullassets/game/consumables/ConsumablesUI.swf",
-				"/nullassets/game/contracts/Contracts_Icons_0.swf",
-				"/nullassets/game/decorations/Decorations_Icons.swf",
-				"/nullassets/game/quests/Quests_Icons_0.swf",
-				"/nullassets/game/quests/Quests_Icons_1.swf"
-			];
-			var idx = 0;
-			function step() {
-				if (idx >= queue.length) return;
-				if (!window.__loadingDone || document.hidden) {
-					setTimeout(step, 1500);
 					return;
 				}
-				var url = queue[idx++];
-				fetch(url, {priority: "low"}).catch(function () {}).finally(function () {
-					setTimeout(function () {
-						if (window.requestIdleCallback) requestIdleCallback(step);
-						else step();
-					}, 350);
-				});
-			}
-			setTimeout(step, 4000);
+				var frames = 0;
+				var start = performance.now();
+				function sampleFrame() {
+					frames += 1;
+					var elapsed = performance.now() - start;
+					if (elapsed < 600) {
+						requestAnimationFrame(sampleFrame);
+						return;
+					}
+					var fps = (frames * 1000) / Math.max(1, elapsed);
+					if (fps < 10) lowStreak += 1; else lowStreak = 0;
+					if (lowStreak >= 3) {
+						txt.textContent = "FPS turun (~" + Math.round(fps) + " fps) — Refresh Cepat?";
+						pill.classList.add("show");
+					}
+				}
+				requestAnimationFrame(sampleFrame);
+			}, 15000);
 		})();
 
+		window.__onGameReadyDeferred = function () {
+			if (window.__kofiLoaded) return;
+			window.__kofiLoaded = true;
+			var s = document.createElement("script");
+			s.src = "https://storage.ko-fi.com/cdn/scripts/overlay-widget.js";
+			s.async = true;
+			s.onload = function () {
+				if (typeof kofiWidgetOverlay !== "undefined") {
+					kofiWidgetOverlay.draw("sweetgin", {
+						"type": "floating-chat",
+						"floating-chat.donateButton.text": "Support me",
+						"floating-chat.donateButton.background-color": "#00b9fe",
+						"floating-chat.donateButton.text-color": "#fff"
+					});
+				}
+			};
+			document.body.appendChild(s);
+		};
+
 		loadingScreenUpdate();
-	</script>
-	<script src='https://storage.ko-fi.com/cdn/scripts/overlay-widget.js'></script>
-	<script>
-		if (typeof kofiWidgetOverlay !== 'undefined') {
-			kofiWidgetOverlay.draw('sweetgin', {
-				'type': 'floating-chat',
-				'floating-chat.donateButton.text': 'Support me',
-				'floating-chat.donateButton.background-color': '#00b9fe',
-				'floating-chat.donateButton.text-color': '#fff'
-			});
-		}
 	</script>
 </body>
 </html>

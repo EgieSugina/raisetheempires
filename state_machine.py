@@ -154,7 +154,10 @@ def parse_duration(duration):
     elif "d" in duration:
         return float(duration[:-1]) * 86400
     else:
-        return float(duration)
+        try:
+            return float(duration)
+        except (ValueError, TypeError):
+            return 0.0
 
 
 def do_state_rewards(state, reference_item, meta, playback_tend=False):
@@ -284,6 +287,10 @@ def do_costs(costs):
     resources['energy'] -= int(costs.get('-energy', 0)) #which one?
     resources['oil'] -= int(costs.get('-oil', '0').split('|')[0])
     resources['wood'] -= int(costs.get('-wood', '0').split('|')[0])
+    for ore in ('aluminum', 'copper', 'gold', 'iron', 'uranium'):
+        key = f'-{ore}'
+        if key in costs:
+            resources[ore] = resources.get(ore, 0) - int(str(costs[key]).split('|')[0])
 
     resource_order = world['resourceOrder']
     resources[resource_order[0]] -= int(costs.get('-rare', '0').split('|')[0])
