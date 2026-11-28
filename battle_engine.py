@@ -933,6 +933,34 @@ def get_survival_player_fleet():
 #getRandomConsumableForMercenary=merc getRandomConsumableForPlayer=ally steele?
 # getRandomConsumableForLevel(param1:int, param2:String, param3:String, param4:String) : ConsumableItem
 #new TAssignConsumable(param2,MERC_CONSUMABLE_ITEM_CODE,_loc5_,param1,param3),true)  A0A
+def _is_consumable_healing(consumable):
+    c = consumable.get("consumable", {})
+    if c.get("-target") == "enemy":
+        return False
+    try:
+        return int(c.get("-di", "0")) < 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _pick_random_live_unit_index(units, strengths, is_ally, heals, params=None):
+    """Mirror BattleAllyConsumable / Fleet.getRandomLiveUnitIndexFromFleet PRNG rolls exactly."""
+    live = get_alive_unit_index(strengths)
+    if not live:
+        return 0
+    pool = live
+    if heals:
+        damaged = [
+            i for i in live
+            if strengths[i] < get_unit_max_strength(units[i], is_ally, params)
+        ]
+        if damaged:
+            pool = damaged
+    if len(pool) == 1:
+        return pool[0]
+    return pool[int(math.floor(roll_random_between(0, len(pool) - 1) + 0.5))]
+
+
 def assign_consumable_response(params):
     friendlies, friendly_strengths, baddies, baddie_strengths, active_consumables = init_battle(params)
     meta = {"newPVE": 0}
@@ -1009,11 +1037,8 @@ def assign_consumable_response(params):
                     targeted_baddie = int(params["id"])
                 #TODO enemy support heals, accuracy,...
                 else:
-                    targeted_baddie = live_baddies_index[round(roll_random_between(0, round(len(live_baddies_index) - 1)))] if len(live_baddies_index) > 1 else live_baddies_index[0]
+                    targeted_baddie = _pick_random_live_unit_index(baddies, baddie_strengths, False, False, params)
                 apply_consumable_direct_impact(meta, selected_consumable, targeted_baddie, baddies, baddie_strengths, params, False, active_consumables)
-                    # session["battle"] = None`
-                # handle_win(baddie_strengths, meta, {})  #TODO next map?
-                # handle_loss()
 
                 target = ('enemy', targeted_baddie)
             else:
@@ -1029,33 +1054,29 @@ def assign_consumable_response(params):
                         live_friendly_index[0]
                     )
                 else:
-                    targeted_friendly = live_friendly_index[
-                        round(roll_random_between(0, round(len(live_friendly_index) - 1)))] if len(
-                        live_friendly_index) > 1 else live_friendly_index[0]
+                    targeted_friendly = _pick_random_live_unit_index(
+                        friendlies, friendly_strengths, True, _is_consumable_healing(selected_consumable), params
+                    )
                 apply_consumable_direct_impact(meta, selected_consumable, targeted_friendly, friendlies, friendly_strengths,
                                                params, True, active_consumables)
                 target = ('ally', targeted_friendly)
         else:
-
-            # TODO: more consumables
-
-
-
-
             print("Consumable", selected_consumable["-code"], selected_consumable["consumable"].get("-diweapon", ""), "affects all")
 
             if (selected_consumable["consumable"].get("-target") == 'enemy') ^ enemy_turn:
+                if not targeted and not enemy_turn:
+                    _pick_random_live_unit_index(baddies, baddie_strengths, False, False, params)
                 for i in range(len(baddies)):
                     apply_consumable_direct_impact(meta, selected_consumable, i, baddies, baddie_strengths, params, False, active_consumables)
-                if not targeted and not enemy_turn and len(get_alive_unit_index(baddie_strengths)) > 1:
-                    roll_random_float() #required roll
                 target = ('enemy', None)
             else:
                 print("target allies")
+                if not targeted and not enemy_turn:
+                    _pick_random_live_unit_index(
+                        friendlies, friendly_strengths, True, _is_consumable_healing(selected_consumable), params
+                    )
                 for i in range(len(friendlies)):
                     apply_consumable_direct_impact(meta, selected_consumable, i, friendlies, friendly_strengths, params, True, active_consumables)
-                if not targeted and not enemy_turn and len(get_alive_unit_index(friendly_strengths)) > 1:
-                    roll_random_float()
                 target = ('ally', None)
 
             # for i in range(len(baddie_strengths)):

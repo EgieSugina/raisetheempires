@@ -262,3 +262,47 @@ def test_separated_admin_service_and_game_isolation(tmp_path):
     assert admin_client.post("/admin/shutdown/cancel", json={}).status_code == 200
     game_mod._shutdown_cache_ts = 0.0
     assert json.loads(game_client.get("/api/status.json").data)["shutdown_in"] is None
+
+
+def test_ally_consumable_healing_all_prng_sync(monkeypatch):
+    """Reproduce Sunda Empire N13 BuffHealth desync: 1 damaged unit must not burn an extra PRNG roll."""
+    monkeypatch.setattr(battle_engine, "report_battle_log", lambda *a: None)
+    mod = _load_empires_server_module()
+    with mod.app.test_request_context():
+        mod.session["quests"] = []
+        mod.session["battle_status"] = {}
+        mod.session["fleets"] = {
+            "fleet18_1001": {0: "UM14,850,0,0,0", 1: "UM14,850,0,0,0"},
+            "fleet19_1001": {"pU72": 4},
+        }
+        mod.session["user_object"] = {
+            "neighbors": [{"uid": 900005, "level": 40}],
+            "pvp": {"immunity": [], "invaders": {"pve": {"quest": True}}},
+            "userInfo": {
+                "worldName": "Sunda Empire",
+                "player": {"uid": 1001, "level": 12, "xp": 700, "cash": 500, "energy": 90, "energyMax": 105, "lastEnergyCheck": 9999999999, "tutorialProgress": "", "inventory": {"items": {}}},
+                "world": {
+                    "randSeedW": 794709172,
+                    "randSeedZ": 1110711350,
+                    "rewardRandSeedW": 1,
+                    "rewardRandSeedZ": 2,
+                    "research": {},
+                    "campaign": {"current": "camp001", "active": {"C005": {"status": 0, "fleets": []}}, "mastery": {}},
+                    "resources": {"coins": 1000, "energy": 90, "oil": 100, "wood": 100, "aluminum": 0, "copper": 0, "gold": 0, "iron": 0, "uranium": 0},
+                    "resourceOrder": ["aluminum", "copper", "gold", "iron", "uranium"],
+                },
+            },
+        }
+        # 1 damaged unit (773 < 850) + 1 full-HP unit (850 == 850) -> AS3 leaves seed at (353460126, 267007066)
+        mod.session["battle"] = ([773, 850], [9, 25, 25, 30], [], battle_engine.BattleContext())
+        battle_engine.assign_consumable_response({"code": "A0A", "name": "900005", "fleet": "fleet19_1001", "map": "C005"})
+        world = mod.session["user_object"]["userInfo"]["world"]
+        assert (world["randSeedW"], world["randSeedZ"]) == (353460126, 267007066)
+        assert mod.session["battle"][0] == [823, 850]
+
+        # When 2 units are damaged, AS3 DOES roll once more -> advances beyond (353460126, 267007066)
+        world["randSeedW"], world["randSeedZ"] = 794709172, 1110711350
+        mod.session["battle"] = ([773, 800], [9, 25, 25, 30], [], battle_engine.BattleContext())
+        battle_engine.assign_consumable_response({"code": "A0A", "name": "900005", "fleet": "fleet19_1001", "map": "C005"})
+        assert (world["randSeedW"], world["randSeedZ"]) != (353460126, 267007066)
+        assert mod.session["battle"][0] == [823, 850]
