@@ -492,6 +492,38 @@
 			transition: width .35s ease;
 		}
 		#flash_enabler, #loading_gif { display: none; }
+		#mem-pill {
+			position: fixed;
+			right: 16px;
+			bottom: 16px;
+			z-index: 26;
+			display: none;
+			align-items: center;
+			gap: 8px;
+			padding: 8px 12px;
+			border-radius: 999px;
+			background: rgba(18, 22, 32, .94);
+			border: 1px solid rgba(230, 177, 4, .55);
+			box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+			font-size: 12px;
+			color: #f0f3f8;
+		}
+		#mem-pill.show { display: flex; }
+		#mem-pill button {
+			font: inherit;
+			font-weight: 600;
+			border-radius: 999px;
+			padding: 4px 10px;
+			cursor: pointer;
+			border: 1px solid rgba(230, 177, 4, .65);
+			background: rgba(230, 177, 4, .22);
+			color: #ffe285;
+		}
+		#mem-pill button.dim {
+			background: transparent;
+			border-color: rgba(255, 255, 255, .15);
+			color: #9aa5b5;
+		}
 	</style>
 </head>
 <body>
@@ -501,6 +533,11 @@
 	</div>
 
 	<div id="shutdown-banner" role="alert"></div>
+	<div id="mem-pill" role="status">
+		<span id="mem-pill-txt">Memori tinggi / FPS drop</span>
+		<button type="button" id="mem-pill-go">Refresh Cepat</button>
+		<button type="button" id="mem-pill-dim" class="dim">&times;</button>
+	</div>
 	<button id="menu-toggle" title="Profile &amp; Menu" aria-label="Profile &amp; Menu">
 		<span class="chev">&lsaquo;</span>
 		<img class="ava" src="{{ picture }}" alt=""/>
@@ -628,12 +665,15 @@
 		});
 
 		var savedRenderer = localStorage.getItem("rte_renderer") || "auto";
-		if (["auto", "webgl", "canvas"].indexOf(savedRenderer) === -1) savedRenderer = "auto";
-		var rLabels = {auto: "Auto", webgl: "WebGL", canvas: "Canvas"};
+		if (["auto", "canvas"].indexOf(savedRenderer) === -1) {
+			savedRenderer = "auto";
+			localStorage.setItem("rte_renderer", "auto");
+		}
+		var rLabels = {auto: "Auto", canvas: "Canvas"};
 		var rLbl = document.getElementById("renderer-lbl");
 		if (rLbl) rLbl.textContent = rLabels[savedRenderer];
 		document.getElementById("renderer-toggle").addEventListener("click", function () {
-			var order = ["auto", "webgl", "canvas"];
+			var order = ["auto", "canvas"];
 			var next = order[(order.indexOf(savedRenderer) + 1) % order.length];
 			localStorage.setItem("rte_renderer", next);
 			location.reload();
@@ -985,6 +1025,39 @@
 			fetch("/friends/" + btn.dataset.fid + "/" + btn.dataset.fa, {method: "POST"}).then(loadFriends);
 		});
 		loadFriends();
+
+		(function () {
+			var pill = document.getElementById("mem-pill");
+			var txt = document.getElementById("mem-pill-txt");
+			var frames = 0, lastWin = performance.now(), lowStreak = 0, snoozeUntil = 0;
+			function tick() {
+				if (!document.hidden && window.__loadingDone) frames += 1;
+				requestAnimationFrame(tick);
+			}
+			requestAnimationFrame(tick);
+			document.getElementById("mem-pill-go").addEventListener("click", function () { location.reload(); });
+			document.getElementById("mem-pill-dim").addEventListener("click", function () {
+				snoozeUntil = Date.now() + 300000;
+				pill.classList.remove("show");
+			});
+			setInterval(function () {
+				var now = performance.now();
+				var dt = (now - lastWin) / 1000;
+				var fps = dt > 0 ? frames / dt : 30;
+				frames = 0;
+				lastWin = now;
+				if (document.hidden || !window.__loadingDone || Date.now() < snoozeUntil) return;
+				var heapMb = (performance.memory && performance.memory.usedJSHeapSize)
+					? Math.round(performance.memory.usedJSHeapSize / 1048576) : 0;
+				if (fps < 10) lowStreak += 1; else lowStreak = 0;
+				if (lowStreak >= 3 || heapMb > 1100) {
+					txt.textContent = heapMb > 1100
+						? ("Memori tinggi (" + heapMb + " MB) — Refresh Cepat?")
+						: ("FPS turun (~" + Math.round(fps) + " fps) — Refresh Cepat?");
+					pill.classList.add("show");
+				}
+			}, 5000);
+		})();
 
 		loadingScreenUpdate();
 	</script>
