@@ -8,7 +8,7 @@ from datetime import datetime
 from flask import current_app, has_request_context, session
 
 import auth_engine
-from game_settings import initial_island, lookup_item_by_code
+from game_settings import allies, initial_island
 from save_engine import db, get_saves, store_session
 
 BOT_PROFILES = [
@@ -17,6 +17,7 @@ BOT_PROFILES = [
         "island_name": "Viper Division",
         "zid": 900001,
         "level": 35,
+        "template": "-1",
         "units": ["UN68", "UN34", "UN02", "UM83", "UN87"],
     },
     {
@@ -24,6 +25,7 @@ BOT_PROFILES = [
         "island_name": "Kodiak Armor",
         "zid": 900002,
         "level": 32,
+        "template": "131",
         "units": ["UN02", "UN60", "UM71", "UN34", "UN68"],
     },
     {
@@ -31,6 +33,7 @@ BOT_PROFILES = [
         "island_name": "Valkyrie Wing",
         "zid": 900003,
         "level": 38,
+        "template": "-1",
         "units": ["UC68", "UC25", "UB94", "UB65", "UC71"],
     },
     {
@@ -38,6 +41,7 @@ BOT_PROFILES = [
         "island_name": "Obsidian Fleet",
         "zid": 900004,
         "level": 36,
+        "template": "131",
         "units": ["UU37", "UU02", "UT71", "UU72", "UT49"],
     },
     {
@@ -45,6 +49,7 @@ BOT_PROFILES = [
         "island_name": "Hydra Command",
         "zid": 900005,
         "level": 40,
+        "template": "-1",
         "units": ["UC25", "UC68", "UB94", "UC28", "UB52"],
     },
 ]
@@ -157,11 +162,19 @@ def _build_endgame_objects(bot):
     return base
 
 
+def _template_world(bot):
+    src = allies.get(bot.get("template")) or initial_island
+    objs = copy.deepcopy(src.get("objects") or initial_island["objects"])
+    roads = copy.deepcopy(src.get("roads") or [])
+    exp = copy.deepcopy(src.get("expansions") or FULL_EXPANSIONS)
+    return objs, roads, exp
+
+
 def _build_bot_save(bot):
-    roads = initial_island["roads"]
+    objs, roads, exp = _template_world(bot)
     return {
         "user_object": {
-            "bot_layout_v2": True,
+            "bot_layout_v3": True,
             "userInfo": {
                 "worldName": bot["island_name"],
                 "titanName": "Titan",
@@ -173,7 +186,7 @@ def _build_bot_save(bot):
                     "energy": 100,
                     "energyMax": 100,
                     "playerResourceType": 0,
-                    "expansions": copy.deepcopy(FULL_EXPANSIONS),
+                    "expansions": exp,
                     "socialXpGood": 0,
                     "socialLevelGood": 1,
                     "socialXpBad": 500,
@@ -181,8 +194,8 @@ def _build_bot_save(bot):
                     "inventory": {"items": {}},
                 },
                 "world": {
-                    "objects": _build_endgame_objects(bot),
-                    "roadData": copy.deepcopy(roads),
+                    "objects": objs,
+                    "roadData": roads,
                     "resources": {
                         "coins": 9999999, "oil": 999999, "wood": 999999,
                         "aluminum": 999999, "copper": 999999, "gold": 999999,
@@ -213,18 +226,19 @@ def _repair_bot_save(save, bot):
     uo = save["user_object"]
     ui = uo["userInfo"]
     changed = False
-    if not uo.get("bot_layout_v2"):
+    if not uo.get("bot_layout_v3"):
+        objs, roads, exp = _template_world(bot)
         ui["titanName"] = "Titan"
-        ui["player"]["expansions"] = copy.deepcopy(FULL_EXPANSIONS)
-        ui["world"]["objects"] = _build_endgame_objects(bot)
-        ui["world"]["roadData"] = copy.deepcopy(initial_island["roads"])
+        ui["player"]["expansions"] = exp
+        ui["world"]["objects"] = objs
+        ui["world"]["roadData"] = roads
         ui["world"]["resources"] = {
             "coins": 9999999, "oil": 999999, "wood": 999999,
             "aluminum": 999999, "copper": 999999, "gold": 999999,
             "iron": 999999, "uranium": 999999,
         }
         uo["visitorHelpRequests"] = uo.get("visitorHelpRequests") or {}
-        uo["bot_layout_v2"] = True
+        uo["bot_layout_v3"] = True
         changed = True
     return changed
 
