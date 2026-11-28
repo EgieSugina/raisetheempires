@@ -1189,7 +1189,7 @@ def ai_best_attack(player_units, player_units_strengths, baddies, baddies_streng
     max_grade = max([grade for baddie_index, grade, player_index in best_units])
     best_pairings = [(baddie_index, grade, player_index) for baddie_index, grade, player_index in best_units if grade == max_grade and grade >= 0]
     if best_pairings:
-        best_pairing = best_pairings[round(roll_random_between(0, len(best_pairings) - 1)) if len(best_pairings) > 1 else 0]  #optional roll
+        best_pairing = best_pairings[math.floor(roll_random_between(0, len(best_pairings) - 1) + 0.5) if len(best_pairings) > 1 else 0]  #optional roll
         best_pairing = (best_pairings[0][0],) + best_pairing[1:]  # bugged pairings
         print("best AI pairing method 1 (baddie, grade, friendly)", repr(best_pairing))
     else:
@@ -1227,7 +1227,7 @@ def ai_best_unit(first_units, first_units_strengths, second_unit, random, active
     best_units = [i for first_unit, strength, i in first_units_tuple if strength > 0 and not is_stunned((target_group, i), active_consumables) and get_hit_chance(first_unit, second_unit) == best_grade]
     # print("AI best unit" ,repr((first_units, first_units_strengths, second_unit, random)),best_grade, repr(best_units))
     if best_units:
-        random_roll = round(random * (len(best_units) - 1))
+        random_roll = math.floor(random * (len(best_units) - 1) + 0.5)
         print(best_units[random_roll])
         return best_units[random_roll], best_grade
     else:
@@ -1251,12 +1251,12 @@ def get_unit_max_strength(unit, ally, params=None):
     _, island, map_item = get_current_island(params)
     if has_battle_context() and session["battle"][3].replaying:
         island = session["battle"][3].island
-    # Client SWF (ZGame.109338) uses base unit -strength on campaign maps like C005
-    # rather than island.strength -mult (e.g. U92=40 on client vs 20.0 on server),
-    # which causes "TResolveBattle: unit strength out of sync".
-    if ally:
+    if not ally and island != None and "strength" in map_item["island"][island]:
+        strengths = simple_list(map_item["island"][island]["strength"])
+        strength = apply_map_mod_strength(unit, strength, strengths)
+    elif ally:
         strength = handle_strength_upgrades(strength, unit)
-    return int(strength)
+    return int(round(strength))
 
 
 # def get_current_island(params):
