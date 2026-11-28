@@ -376,6 +376,27 @@ def _amf_list(val):
     return list(val or [])
 
 
+def _resolve_enemy_fleet(name):
+    val = session.get('fleets', {}).get(name)
+    if val:
+        return name, val
+    zid = str(get_zid())
+    best = (-1, None, None)
+    for k, v in session.get('fleets', {}).items():
+        if v and k.startswith("fleet") and k.endswith("_" + zid):
+            num = k[5:-(len(zid) + 1)]
+            if num.isdigit() and int(num) % 2 == 1 and int(num) > best[0]:
+                best = (int(num), k, v)
+    return best[1], best[2]
+
+
+def _resolve_friendly_fleet(name):
+    val = _amf_list(session.get('fleets', {}).get(name))
+    if val:
+        return val
+    return _amf_list(session.get('fleets', {}).get(get_last_fleet_name()))
+
+
 def init_battle(params):
     try:
         if 'target' not in params:
@@ -411,7 +432,7 @@ def init_battle(params):
                            for baddy in _amf_list(enemy_fleet["units"])]
                 friendlies = [lookup_item_by_code(friendly.split(',')[0]) for friendly in
                               _amf_list(session['fleets'][get_last_fleet_name()])]
-            elif fleet_or_name in session['fleets'] and isinstance(_amf_list(session['fleets'][fleet_or_name])[0], str):
+            elif fleet_or_name in session['fleets'] and (lambda r: r and isinstance(r[0], str))(_amf_list(session['fleets'][fleet_or_name])):
                 print("Ally direct target")
                 friendlies = [lookup_item_by_code(friendly.split(',')[0]) for friendly in
                               _amf_list(session['fleets'][fleet_or_name])]
@@ -420,16 +441,22 @@ def init_battle(params):
                                simple_list(session['fleets']['FleetName'])
                                for baddy in _amf_list(sub_fleet["units"])]
                 else:
+                    _, enemy_val = _resolve_enemy_fleet(get_next_fleet_name(fleet_or_name))
+                    if not enemy_val:
+                        raise StaleBattleReference(f"Enemy fleet {get_next_fleet_name(fleet_or_name)!r} is empty")
                     baddies = [lookup_item_by_code(baddy[1:]) for sub_fleet in
-                               simple_list(session['fleets'][get_next_fleet_name(fleet_or_name)])
+                               simple_list(enemy_val)
                                for baddy, count in sub_fleet.items()
                                for i in range(int(count))]
             elif fleet_or_name in session['fleets']:
-                baddies = [lookup_item_by_code(baddy[1:]) for sub_fleet in simple_list(session['fleets'][fleet_or_name])
+                _, enemy_val = _resolve_enemy_fleet(fleet_or_name)
+                friendly_val = _resolve_friendly_fleet(get_previous_fleet_name(fleet_or_name))
+                if not enemy_val or not friendly_val:
+                    raise StaleBattleReference(f"Fleet {fleet_or_name!r} is empty or no longer active")
+                baddies = [lookup_item_by_code(baddy[1:]) for sub_fleet in simple_list(enemy_val)
                            for baddy, count in sub_fleet.items()
                            for i in range(int(count))]
-                friendlies = [lookup_item_by_code(friendly.split(',')[0]) for friendly in
-                              _amf_list(session['fleets'][get_previous_fleet_name(fleet_or_name)])]
+                friendlies = [lookup_item_by_code(friendly.split(',')[0]) for friendly in friendly_val]
             else:
                 open_quests = [e["name"] for e in session["quests"] if e["complete"] == False]
                 task = None
@@ -454,14 +481,15 @@ def init_battle(params):
                     friendlies = [lookup_item_by_code(friendly[1:]) for friendly, count in task["fleet"].items() for i in
                                   range(int(count))]
         elif params['target'].startswith('fleet'):
-            if params['target'] not in session['fleets'] or params['fleet'] not in session['fleets']:
+            _, enemy_val = _resolve_enemy_fleet(params['target'])
+            friendly_val = _resolve_friendly_fleet(params['fleet'])
+            if not enemy_val or not friendly_val:
                 raise StaleBattleReference(
                     f"Fleet {params.get('target')!r} or {params.get('fleet')!r} no longer in session")
-            baddies = [lookup_item_by_code(baddy[1:]) for sub_fleet in simple_list(session['fleets'][params['target']])
+            baddies = [lookup_item_by_code(baddy[1:]) for sub_fleet in simple_list(enemy_val)
                        for baddy, count in sub_fleet.items()
                        for i in range(int(count))]
-            friendlies = [lookup_item_by_code(friendly.split(',')[0]) for friendly in
-                          _amf_list(session['fleets'][params['fleet']])]
+            friendlies = [lookup_item_by_code(friendly.split(',')[0]) for friendly in friendly_val]
         elif params['target'] == "FleetName":
             print("Invader target")
             baddies = [lookup_item_by_code(baddy.split(',')[0]) for sub_fleet in
