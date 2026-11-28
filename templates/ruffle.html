@@ -1059,6 +1059,40 @@
 			}, 5000);
 		})();
 
+		(function () {
+			var queue = [
+				"/nullassets/game/GeneralAssetGroup_UI.swf",
+				"/nullassets/game/buildings/Buildings_Icons.swf",
+				"/nullassets/game/buildables/Buildables_Icons_0.swf",
+				"/nullassets/game/buildables/Buildables_Icons_1.swf",
+				"/nullassets/game/units/Units_Land_Icons.swf",
+				"/nullassets/game/units/Units_Sea_Icons.swf",
+				"/nullassets/game/units/Units_Air_Icons.swf",
+				"/nullassets/game/units/Units_Icons_01.swf",
+				"/nullassets/game/consumables/ConsumablesUI.swf",
+				"/nullassets/game/contracts/Contracts_Icons_0.swf",
+				"/nullassets/game/decorations/Decorations_Icons.swf",
+				"/nullassets/game/quests/Quests_Icons_0.swf",
+				"/nullassets/game/quests/Quests_Icons_1.swf"
+			];
+			var idx = 0;
+			function step() {
+				if (idx >= queue.length) return;
+				if (!window.__loadingDone || document.hidden) {
+					setTimeout(step, 1500);
+					return;
+				}
+				var url = queue[idx++];
+				fetch(url, {priority: "low"}).catch(function () {}).finally(function () {
+					setTimeout(function () {
+						if (window.requestIdleCallback) requestIdleCallback(step);
+						else step();
+					}, 350);
+				});
+			}
+			setTimeout(step, 4000);
+		})();
+
 		loadingScreenUpdate();
 	</script>
 	<script src='https://storage.ko-fi.com/cdn/scripts/overlay-widget.js'></script>
