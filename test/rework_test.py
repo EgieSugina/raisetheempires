@@ -170,6 +170,7 @@ def test_separated_admin_service_and_game_isolation(tmp_path):
         player_acc.set_password("secret123")
         save_engine.db.session.add_all([admin_acc, player_acc])
         save_engine.db.session.commit()
+        admin_id = admin_acc.id
 
         sess_model = admin_app.session_interface.sql_session_model
         sample_save = {
@@ -210,20 +211,61 @@ def test_separated_admin_service_and_game_isolation(tmp_path):
     assert game_client.get("/admin").status_code == 503
     assert game_client.get("/admin/bots.json").status_code == 503
 
-    # 2. Admin auth guards (unauth & non-admin blocked)
+    # 2. Admin auth guards (unauth, non-admin, suspended admin blocked)
     assert admin_client.get("/healthz").status_code == 200
     assert admin_client.get("/admin/status.json").status_code == 401
     assert admin_client.get("/admin/bots.json").status_code == 401
+    assert admin_client.get("/admin/catalog.json").status_code == 401
+    assert admin_client.get("/admin/icon/item/UM14.png").status_code == 401
+    assert admin_client.get("/admin/save/inspect.json").status_code == 401
+    game_client.delete_cookie("session")
+    r_unauth_se = game_client.get("/save-editor")
+    assert r_unauth_se.status_code == 302
+    assert "/login.html" in r_unauth_se.headers.get("Location", "")
 
     admin_client.set_cookie("session", "ply1")
+    game_client.set_cookie("session", "ply1")
+    assert admin_client.get("/admin").status_code == 403
     assert admin_client.get("/admin/status.json").status_code == 403
     assert admin_client.get("/admin/bots.json").status_code == 403
+    assert admin_client.get("/admin/catalog.json").status_code == 403
+    assert admin_client.get("/admin/icon/item/UM14.png").status_code == 403
+    assert admin_client.get("/admin/save/inspect.json").status_code == 403
+    assert admin_client.post("/admin/save/inventory", json={"action": "add", "code": "UM14", "qty": 1}).status_code == 403
+    assert admin_client.post("/admin/save/units", json={"mode": "set_level", "unit_code": "UM14", "level": 6}).status_code == 403
+    assert game_client.get("/save-editor").status_code == 403
+    assert game_client.get("/gazillionaire").status_code == 403
 
-    # 3. Signed-in Admin exercises reworked APIs
+    # 3. Signed-in Admin exercises unified Admin + Save + Inventory + Unit APIs
+    game_client.set_cookie("session", "adm1")
+    r_redir = game_client.get("/save-editor")
+    assert r_redir.status_code == 302
+    assert "/admin?tab=save-editor" in r_redir.headers.get("Location", "")
+
     admin_client.set_cookie("session", "adm1")
     r_page = admin_client.get("/admin")
     assert r_page.status_code == 200
-    assert b"Empires Ops Console" in r_page.data
+    assert b"Empires Admin &amp; Save Console" in r_page.data
+    assert "no-store" in r_page.headers.get("Cache-Control", "")
+
+    # In-game catalog + PNG icon endpoints
+    r_cat = admin_client.get("/admin/catalog.json")
+    assert r_cat.status_code == 200
+    cat_data = json.loads(r_cat.data)
+    assert any(u["code"] == "UM14" and len(u["upgrades"]) == 6 for u in cat_data["units"])
+    assert "XD06" in cat_data["upgrades"]
+
+    for icon_path in (
+        "/admin/icon/item/UM14.png",
+        "/admin/icon/item/N13.png",
+        "/admin/icon/item/XD06.png",
+        "/admin/icon/class/tank.png",
+        "/admin/icon/resource/coins.png",
+    ):
+        r_ico = admin_client.get(icon_path)
+        assert r_ico.status_code == 200
+        assert r_ico.data[:4] == b"\x89PNG"
+        assert "private" in r_ico.headers.get("Cache-Control", "")
 
     r_users = admin_client.get("/admin/users.json?q=pilot&page=1")
     assert r_users.status_code == 200
@@ -239,12 +281,54 @@ def test_separated_admin_service_and_game_isolation(tmp_path):
     assert admin_client.post(f"/admin/users/{target_id}/edit", json={"level": 15, "cash": 999}).status_code == 200
     assert admin_client.post(f"/admin/users/{target_id}/gift", json={"wood": 500, "item_code": "UC25", "item_count": 2}).status_code == 200
 
+    # Inventory edit: add / set / remove + verify enriched metadata
+    r_inv1 = admin_client.post("/admin/save/inventory", json={"account_id": target_id, "action": "add", "code": "UM14", "qty": 3})
+    assert r_inv1.status_code == 200
+    assert any(it["code"] == "UM14" and it["qty"] == 3 for it in json.loads(r_inv1.data)["inventory"])
+    assert admin_client.post("/admin/save/inventory", json={"account_id": target_id, "action": "set", "code": "N13", "qty": 12}).status_code == 200
+    assert admin_client.post("/admin/save/inventory", json={"account_id": target_id, "action": "remove", "code": "UC25"}).status_code == 200
+
+    # Unit level & upgrade edit + bulk owned max
+    r_u1 = admin_client.post("/admin/save/units", json={"account_id": target_id, "mode": "set_level", "unit_code": "UM14", "level": 4})
+    assert r_u1.status_code == 200
+    assert len(json.loads(r_u1.data)["research"]["UM14"]) == 4
+
+    r_u2 = admin_client.post("/admin/save/units", json={"account_id": target_id, "mode": "toggle_upgrade", "unit_code": "UM14", "upgrade_code": "XR06", "enabled": True})
+    assert r_u2.status_code == 200
+    assert "XR06" in json.loads(r_u2.data)["research"]["UM14"]
+
+    r_u3 = admin_client.post("/admin/save/units", json={"account_id": target_id, "mode": "bulk", "scope": "owned", "action": "max"})
+    assert r_u3.status_code == 200
+    assert len(json.loads(r_u3.data)["research"]["UM14"]) == 6
+
+    # Patch level with XP sync & verify self-save edit isn't overwritten by session save
+    assert admin_client.post("/admin/save/patch", json={"account_id": target_id, "level": 20, "sync_xp": True}).status_code == 200
+    assert admin_client.post("/admin/save/inventory", json={"action": "add", "code": "N13", "qty": 7}).status_code == 200
+
     with admin_app.app_context():
         updated = save_engine.get_save_by_session_id("session:ply1")
-        assert updated["user_object"]["userInfo"]["player"]["level"] == 15
+        assert updated["user_object"]["userInfo"]["player"]["level"] == 20
+        assert updated["user_object"]["userInfo"]["player"]["xp"] > 700
         assert updated["user_object"]["userInfo"]["player"]["cash"] == 999
         assert updated["user_object"]["userInfo"]["world"]["resources"]["wood"] == 550
-        assert updated["user_object"]["userInfo"]["player"]["inventory"]["items"]["UC25"] == 2
+        inv_map = updated["user_object"]["userInfo"]["player"]["inventory"]["items"]
+        assert inv_map["UM14"] == 3
+        assert inv_map["N13"] == 12
+        assert "UC25" not in inv_map
+        assert len(updated["user_object"]["userInfo"]["world"]["research"]["UM14"]) == 6
+
+        self_saved = save_engine.get_save_by_session_id("session:adm1")
+        assert self_saved["user_object"]["userInfo"]["player"]["inventory"]["items"]["N13"] == 7
+
+        # Suspended admin must also lose admin panel access immediately
+        adm_row = save_engine.db.session.get(auth_engine.Account, admin_id)
+        adm_row.is_suspended = True
+        save_engine.db.session.commit()
+    assert admin_client.get("/admin/status.json").status_code == 403
+    with admin_app.app_context():
+        adm_row = save_engine.db.session.get(auth_engine.Account, admin_id)
+        adm_row.is_suspended = False
+        save_engine.db.session.commit()
 
     # 4. Bot endpoints & layout v4 status
     r_bots = admin_client.get("/admin/bots.json")

@@ -24,5 +24,6 @@ py3amf==0.8.10
 tqdm==4.67.1
 libscrc
 msgspec==0.20.0
+pillow>=11.0.0
 
 pytest==8.3.4

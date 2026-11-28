@@ -204,7 +204,8 @@ ADMIN_PREFIXES = (
 @app.before_request
 def _protect_admin_routes():
     path = request.path
-    if path in ADMIN_EXACT_PATHS or path.startswith(ADMIN_PREFIXES):
+    norm = path.rstrip("/") or "/"
+    if path in ADMIN_EXACT_PATHS or norm in ADMIN_EXACT_PATHS or path.startswith(ADMIN_PREFIXES):
         acc = _current_account()
         if acc is None:
             if request.is_json or path.endswith(".json") or request.method == "POST":
@@ -333,7 +334,10 @@ def ruffle():
             return resp
     if not validate_save(session, True):
         print("Invalid save game")
-        return make_response(redirect('/save-editor'))
+        acc = _current_account()
+        if acc is not None and acc.is_admin and not acc.is_suspended:
+            return make_response(redirect('/admin?tab=save-editor'))
+        return make_response(redirect('/login.html'))
     return render_template("ruffle.html", **game_page_context())
 
 def get_allies_friend(saves):
@@ -970,38 +974,8 @@ def friends_request_remove(req_id):
 
 @app.route("/save-editor", methods=['GET'])
 def save_editor():
-    backups = []
-    s = session
-    backup_count = 0
-    while "backup" in s:
-        backups.append(format_backup_message(s["backup"]))
-        s = s["backup"]
-        backup_count += 1
-    print("Backups present", backup_count)
-
-    # No save loaded yet means no quests; the rest of the page renders fine.
-    quests = session.get('quests') or []
-    incomplete_quests = [e["name"] for e in quests if e["complete"] == False]
-    complete_quests = [e["name"] for e in quests if e["complete"]]
-
-    return render_template("save-editor.html", savegame=json.dumps(
-        {
-            'user_object': session['user_object'] if 'user_object' in session else None,
-            'profilePic': session['profilePic'] if 'profilePic' in session else None,
-            'quests': session['quests'] if 'quests' in session else None,
-            'battle': session['battle'] if 'battle' in session else None,
-            'last_battle': session['last_battle'] if 'last_battle' in session else None,
-            'fleets': session['fleets'] if 'fleets' in session else None,
-            'population': session['population'] if 'population' in session else None,
-            'saved': session['saved'] if 'saved' in session else None,
-            'save_version': session['save_version'] if 'save_version' in session else None,
-            'original_save_version': session['original_save_version'] if 'original_save_version' in session else None,
-        }, default=lambda o: '<not serializable>', sort_keys=False, indent=2), uid=get_zid(), backups=backups,
-                           valid=validate_save(session, False),
-                           quest_names={q: v for q, v in quest_titles.items() if q not in complete_quests and q not in incomplete_quests},
-                           incomplete_quest_names={q: v for q, v in quest_titles.items() if q in incomplete_quests},
-                           complete_quest_names={q: v for q, v in quest_titles.items() if q in complete_quests}
-                           )
+    # Unified into the Admin Panel's Save, Inventory & Unit Editor tab.
+    return make_response(redirect('/admin?tab=save-editor'))
 
 
 @app.route("/save-editor", methods=['POST'])

@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Empires Ops Console — {{ version }}</title>
+	<title>Empires Admin &amp; Save Console — {{ version }}</title>
 	<style>
 		:root {
 			--bg: #0f131c;
@@ -25,8 +25,7 @@
 			color: var(--ink);
 			font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 		}
-		.shell { max-width: 1280px; margin: 0 auto; padding: 20px 18px 48px; }
-
+		.shell { max-width: 1360px; margin: 0 auto; padding: 18px 18px 56px; }
 		.topbar {
 			display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
 			border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 16px;
@@ -42,38 +41,29 @@
 		}
 		.svc-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
-		.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; }
-		.tab-btn {
+		.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+		.tab-btn, .subtab-btn {
 			padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
 			background: var(--panel); color: var(--muted); font: inherit; font-weight: 600;
 			cursor: pointer; transition: 0.15s ease;
 		}
-		.tab-btn:hover { color: var(--ink); border-color: var(--accent); }
-		.tab-btn.active { background: rgba(94, 155, 255, 0.16); color: #fff; border-color: var(--accent); }
-		.tab-pane { display: none; }
-		.tab-pane.active { display: block; }
+		.subtab-btn { padding: 6px 12px; font-size: 13px; }
+		.tab-btn:hover, .subtab-btn:hover { color: var(--ink); border-color: var(--accent); }
+		.tab-btn.active, .subtab-btn.active { background: rgba(94, 155, 255, 0.16); color: #fff; border-color: var(--accent); }
+		.tab-pane, .sub-pane { display: none; }
+		.tab-pane.active, .sub-pane.active { display: block; }
 
-		.kpis {
-			display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-			gap: 12px; margin-bottom: 16px;
-		}
-		.kpi {
-			background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-			padding: 13px 15px;
-		}
+		.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 16px; }
+		.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 13px 15px; }
 		.kpi .lbl { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
 		.kpi .val { font-size: 24px; font-weight: 700; margin-top: 4px; color: #fff; }
 		.kpi .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
 
 		.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
-		.card {
-			background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-			padding: 16px;
-		}
-		.card h2 {
-			margin: 0 0 12px; font-size: 12.5px; text-transform: uppercase;
-			letter-spacing: 0.06em; color: var(--muted);
-		}
+		.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+		.card + .card { margin-top: 14px; }
+		.grid .card + .card { margin-top: 0; }
+		.card h2 { margin: 0 0 12px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 		.full { grid-column: 1 / -1; }
 
 		table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -109,9 +99,72 @@
 		}
 		.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 		.row + .row { margin-top: 10px; }
-		.grow { flex: 1 1 150px; min-width: 0; }
+		.grow { flex: 1 1 160px; min-width: 0; }
 		.narrow { width: 92px; }
 		.hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+
+		.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; }
+		.field { display: flex; flex-direction: column; gap: 4px; }
+		.field label { font-size: 11.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+		.res-icon { width: 18px; height: 18px; object-fit: contain; vertical-align: middle; }
+
+		/* Inventory & Unit Cards */
+		.card-grid {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+			gap: 10px;
+			margin-top: 12px;
+		}
+		.item-card, .unit-card {
+			background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px;
+			padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+		}
+		.item-head, .unit-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+		.game-icon {
+			width: 44px; height: 44px; border-radius: 8px; padding: 3px;
+			background: var(--code-bg); border: 1px solid var(--line);
+			object-fit: contain; flex: 0 0 auto;
+		}
+		.game-icon.sm { width: 30px; height: 30px; padding: 2px; border-radius: 6px; }
+		.meta-col { flex: 1 1 auto; min-width: 0; }
+		.meta-col .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+		.meta-col .sub { font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+
+		.picker-results {
+			display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+			gap: 8px; max-height: 250px; overflow-y: auto; margin-top: 10px;
+			padding: 8px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+		}
+		.picker-hit {
+			display: flex; align-items: center; gap: 8px; padding: 6px 8px; text-align: left;
+			border-radius: 7px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer;
+		}
+		.picker-hit:hover, .picker-hit.selected { border-color: var(--accent); background: rgba(94, 155, 255, 0.14); }
+
+		.upg-row { display: flex; flex-wrap: wrap; gap: 5px; }
+		.upg-chip {
+			display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px;
+			border-radius: 6px; border: 1px solid var(--line); background: var(--code-bg);
+			color: var(--muted); font-size: 11px; cursor: pointer; opacity: 0.55; transition: 0.12s;
+		}
+		.upg-chip img { width: 18px; height: 18px; object-fit: contain; }
+		.upg-chip.on {
+			opacity: 1; color: var(--good); border-color: rgba(61, 214, 140, 0.55);
+			background: rgba(61, 214, 140, 0.12);
+		}
+		.upg-chip:hover { opacity: 1; border-color: var(--accent); }
+		.stars { color: var(--warn); letter-spacing: 1px; font-size: 12.5px; }
+
+		.quest-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+		.quest-list {
+			max-height: 240px; overflow-y: auto; background: var(--code-bg);
+			border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+		}
+		.quest-row {
+			display: flex; justify-content: space-between; align-items: center; gap: 6px;
+			padding: 4px 0; border-bottom: 1px solid rgba(41, 50, 71, 0.45); font-size: 12px;
+		}
+		.quest-row:last-child { border-bottom: 0; }
 
 		.modal-bg {
 			position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
@@ -119,13 +172,10 @@
 		}
 		.modal-bg.open { display: flex; }
 		.modal {
-			width: 560px; max-width: 100%; max-height: 90vh; overflow: auto;
+			width: 580px; max-width: 100%; max-height: 90vh; overflow: auto;
 			background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px;
 		}
 		.modal h3 { margin: 0 0 12px; font-size: 16px; }
-		.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 10px; }
-		.field { display: flex; flex-direction: column; gap: 4px; }
-		.field label { font-size: 11.5px; color: var(--muted); }
 
 		#log {
 			background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
@@ -137,10 +187,7 @@
 		#log .err { color: var(--bad); }
 		#log .t { color: var(--muted); }
 
-		.ticket-card {
-			border: 1px solid var(--line); border-radius: 8px; padding: 12px;
-			background: var(--panel-2); margin-bottom: 10px;
-		}
+		.ticket-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel-2); margin-bottom: 10px; }
 		.ticket-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
 		.ticket-msg { color: #d0d7e3; font-size: 13px; white-space: pre-wrap; margin: 6px 0; }
 	</style>
@@ -149,18 +196,18 @@
 <div class="shell">
 	<header class="topbar">
 		<div class="brand">
-			<h1>Empires Ops Console</h1>
-			<span class="sub">Raise the Empires {{ version }} &middot; {{ release_date }} &middot; Isolated Admin Service (:{{ admin_port }})</span>
+			<h1>Empires Admin &amp; Save Console</h1>
+			<span class="sub">Raise the Empires {{ version }} &middot; {{ release_date }} &middot; Unified Admin, Save, Inventory &amp; Unit Panel (:{{ admin_port }})</span>
 		</div>
 		<div class="top-links">
-			<span class="svc-pill"><span class="svc-dot"></span> Isolated Admin Pod</span>
+			<span class="svc-pill"><span class="svc-dot"></span> Admin Only (:{{ admin_port }})</span>
 			<a class="btn" href="{{ game_origin }}" target="_blank">Open Game</a>
-			<a class="btn" href="/save-editor" target="_blank">Save Editor</a>
 		</div>
 	</header>
 
 	<nav class="tabs" id="tabs">
 		<button class="tab-btn active" data-tab="overview">Overview</button>
+		<button class="tab-btn" data-tab="save-editor">Save, Inventory &amp; Units</button>
 		<button class="tab-btn" data-tab="users">Players &amp; Saves</button>
 		<button class="tab-btn" data-tab="bots">Bot Warfare</button>
 		<button class="tab-btn" data-tab="drops">Drops &amp; Broadcast</button>
@@ -191,12 +238,12 @@
 					<tr><th>Energy / Pop</th><td id="st-pop">-</td></tr>
 					<tr><th>Quests (Done / Open)</th><td id="st-quests">-</td></tr>
 				</table>
-				<p class="hint">Overview polling never re-writes game session blobs back to DB.</p>
+				<p class="hint">Gunakan tab <strong>Save, Inventory &amp; Units</strong> untuk edit inventory, level unit, dan upgrade unit dengan ikon asli game.</p>
 			</div>
 
 			<div class="card">
 				<h2>Maintenance &amp; Global Shutdown Notice</h2>
-				<p class="hint" style="margin-top:0">Mengirim hitung mundur peringatan ke semua pod game (<code>empires-app</code>) via tabel PostgreSQL <code>server_control</code>.</p>
+				<p class="hint" style="margin-top:0">Mengirim hitung mundur peringatan ke semua pod game via PostgreSQL <code>server_control</code>.</p>
 				<div class="row" style="margin-top:12px">
 					<input type="number" id="shutdown-secs" class="narrow" value="30" min="5" max="600">
 					<span class="hint" style="margin:0">detik</span>
@@ -210,7 +257,160 @@
 		</div>
 	</section>
 
-	<!-- TAB 2: PLAYERS & SAVES -->
+	<!-- TAB 2: UNIFIED SAVE, INVENTORY & UNIT EDITOR -->
+	<section class="tab-pane" id="tab-save-editor">
+		<div class="card">
+			<div class="row" style="justify-content:space-between">
+				<div class="row">
+					<strong>Target Save:</strong>
+					<select id="sv-target" style="min-width:240px"></select>
+					<button class="primary sm" id="sv-reload">Load Save</button>
+					<span id="sv-valid-pill"></span>
+					<span class="hint" id="sv-meta" style="margin:0"></span>
+				</div>
+				<div class="row">
+					<button class="sm good" id="sv-qa-cash">+10k Cash</button>
+					<button class="sm" id="sv-qa-lv85">Max Lv 85</button>
+					<button class="sm" id="sv-qa-exp">Unlock All Map</button>
+					<button class="sm" id="sv-qa-contracts">Unlock All Units</button>
+					<button class="sm" id="sv-qa-deprog">Deprogress Map</button>
+				</div>
+			</div>
+		</div>
+
+		<nav class="tabs" id="sv-subtabs" style="margin:12px 0">
+			<button class="subtab-btn active" data-subtab="inventory">Inventory (In-Game Icons)</button>
+			<button class="subtab-btn" data-subtab="units">Unit Level &amp; Upgrades (In-Game Icons)</button>
+			<button class="subtab-btn" data-subtab="stats">Stats, Resources &amp; Quests</button>
+			<button class="subtab-btn" data-subtab="raw">Backups &amp; Raw JSON</button>
+		</nav>
+
+		<!-- SUBTAB: INVENTORY -->
+		<div class="sub-pane active" id="subtab-inventory">
+			<div class="card">
+				<h2>Add Item to Inventory</h2>
+				<div class="row">
+					<input type="search" id="inv-add-q" class="grow" placeholder="Cari item / unit / consumable / building (nama atau kode, misal: Cerberus, N13, B01)...">
+					<select id="inv-add-type">
+						<option value="">All Categories</option>
+						<option value="consumable">Consumables</option>
+						<option value="unit">Units</option>
+						<option value="building">Buildings</option>
+						<option value="resource">Resources &amp; Speedups</option>
+						<option value="buildablepart">Parts</option>
+					</select>
+					<input type="number" id="inv-add-qty" class="narrow" value="1" min="1" title="Quantity">
+					<button class="good" id="inv-add-btn">Add Item</button>
+				</div>
+				<div class="row" id="inv-selected-preview" style="margin-top:8px;display:none"></div>
+				<div class="picker-results" id="inv-picker"></div>
+			</div>
+
+			<div class="card">
+				<div class="row" style="justify-content:space-between">
+					<h2 style="margin:0">Current Inventory Items (<span id="inv-count">0</span>)</h2>
+					<div class="row">
+						<input type="search" id="inv-filter-q" placeholder="Filter inventory...">
+						<select id="inv-filter-type">
+							<option value="">All Types</option>
+							<option value="unit">Units</option>
+							<option value="consumable">Consumables</option>
+							<option value="building">Buildings</option>
+							<option value="other">Parts &amp; Resources</option>
+						</select>
+						<button class="sm" id="inv-clean-btn">Remove 0-Qty</button>
+					</div>
+				</div>
+				<div class="card-grid" id="inv-grid"></div>
+			</div>
+		</div>
+
+		<!-- SUBTAB: UNIT LEVEL & UPGRADES -->
+		<div class="sub-pane" id="subtab-units">
+			<div class="card">
+				<div class="row" style="justify-content:space-between">
+					<div class="row">
+						<input type="search" id="un-q" placeholder="Cari unit (nama / kode)..." style="min-width:220px">
+						<select id="un-scope">
+							<option value="owned">Owned / Upgraded Units</option>
+							<option value="upgradable">All Upgradable Units</option>
+							<option value="all">All Units</option>
+						</select>
+						<select id="un-theatre">
+							<option value="">All Theatres</option>
+							<option value="army">Army</option>
+							<option value="navy">Navy</option>
+							<option value="air">Air</option>
+							<option value="mega">Titan / Mech</option>
+						</select>
+					</div>
+					<div class="row">
+						<button class="good sm" id="un-max-owned">Max Lv Owned</button>
+						<button class="primary sm" id="un-max-all">Max Lv All Units</button>
+						<button class="danger sm" id="un-reset-owned">Reset Owned</button>
+					</div>
+				</div>
+				<p class="hint">Atur <strong>Unit Level</strong> (bintang research tree) atau klik ikon <strong>Upgrade</strong> (Damage, Accuracy, Build Time, Cost, Strength/HP, Shield) secara langsung per unit.</p>
+				<div class="card-grid" id="un-grid"></div>
+			</div>
+		</div>
+
+		<!-- SUBTAB: STATS, RESOURCES & QUESTS -->
+		<div class="sub-pane" id="subtab-stats">
+			<div class="card">
+				<h2>Resources, Level &amp; Identity</h2>
+				<div class="form-grid" id="sv-stats-grid"></div>
+				<div class="row" style="margin-top:12px">
+					<label class="row" style="font-size:12.5px;color:var(--muted)">
+						<input type="checkbox" id="sv-sync-xp" checked> Auto-sync XP &amp; EnergyMax saat Level diubah
+					</label>
+					<button class="primary" id="sv-stats-save">Save Stats &amp; Resources</button>
+				</div>
+			</div>
+
+			<div class="card">
+				<h2>Quest Manager</h2>
+				<div class="row" style="margin-bottom:10px">
+					<input type="search" id="q-filter" class="grow" placeholder="Cari quest (kode atau judul)...">
+				</div>
+				<div class="quest-cols">
+					<div>
+						<h2 style="margin-bottom:6px">Not Started (Unlock)</h2>
+						<div class="quest-list" id="q-open-list"></div>
+					</div>
+					<div>
+						<h2 style="margin-bottom:6px">In Progress (Complete / Remove)</h2>
+						<div class="quest-list" id="q-active-list"></div>
+					</div>
+					<div>
+						<h2 style="margin-bottom:6px">Completed (Remove)</h2>
+						<div class="quest-list" id="q-done-list"></div>
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<!-- SUBTAB: BACKUPS & RAW JSON -->
+		<div class="sub-pane" id="subtab-raw">
+			<div class="card">
+				<h2>Save Backups</h2>
+				<div id="sv-backups-list" class="hint">Belum ada backup.</div>
+			</div>
+			<div class="card">
+				<div class="row" style="justify-content:space-between;margin-bottom:10px">
+					<h2 style="margin:0">Raw Save JSON Editor</h2>
+					<button class="sm" id="raw-load-btn">Load Raw JSON</button>
+				</div>
+				<textarea id="raw-json" rows="20" style="width:100%;font:12px/1.4 ui-monospace,monospace" placeholder="Klik 'Load Raw JSON' untuk memuat data JSON lengkap..."></textarea>
+				<div class="row" style="margin-top:10px">
+					<input type="text" id="raw-msg" class="grow" placeholder="Catatan perubahan (opsional)...">
+					<button class="danger" id="raw-save-btn">Save Raw JSON</button>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<!-- TAB 3: PLAYERS & SAVES -->
 	<section class="tab-pane" id="tab-users">
 		<div class="card">
 			<h2>Players &amp; Saves Directory (Paginated SQL Filter)</h2>
@@ -225,30 +425,17 @@
 				</select>
 				<button class="primary" id="u-reload">Search</button>
 			</div>
-
 			<div class="table-wrap">
 				<table>
 					<thead>
 						<tr>
-							<th>ID</th>
-							<th>Username</th>
-							<th>Island</th>
-							<th>Role</th>
-							<th>Status</th>
-							<th>Lvl</th>
-							<th>Cash</th>
-							<th>Coins</th>
-							<th>W / O / I</th>
-							<th>Objects</th>
-							<th>Actions</th>
+							<th>ID</th><th>Username</th><th>Island</th><th>Role</th><th>Status</th>
+							<th>Lvl</th><th>Cash</th><th>Coins</th><th>W / O / I</th><th>Objects</th><th>Actions</th>
 						</tr>
 					</thead>
-					<tbody id="users-body">
-						<tr><td colspan="11" class="hint">Loading...</td></tr>
-					</tbody>
+					<tbody id="users-body"><tr><td colspan="11" class="hint">Loading...</td></tr></tbody>
 				</table>
 			</div>
-
 			<div class="row" style="justify-content:space-between; margin-top:12px">
 				<span class="hint" id="u-page-info">-</span>
 				<div class="row">
@@ -259,7 +446,7 @@
 		</div>
 	</section>
 
-	<!-- TAB 3: BOT WARFARE -->
+	<!-- TAB 4: BOT WARFARE -->
 	<section class="tab-pane" id="tab-bots">
 		<div class="grid">
 			<div class="card">
@@ -279,7 +466,6 @@
 					<button class="primary" id="bot-save-cfg">Simpan Konfigurasi</button>
 				</div>
 			</div>
-
 			<div class="card full">
 				<h2>5 Endgame Aggressive Bots (Streamlined Layout v4 — Zero Decorative Lag)</h2>
 				<div class="table-wrap">
@@ -292,7 +478,7 @@
 		</div>
 	</section>
 
-	<!-- TAB 4: DROPS & BROADCAST -->
+	<!-- TAB 5: DROPS & BROADCAST -->
 	<section class="tab-pane" id="tab-drops">
 		<div class="grid">
 			<div class="card">
@@ -302,7 +488,6 @@
 					<button class="primary" id="bc-send">Kirim Broadcast</button>
 				</div>
 			</div>
-
 			<div class="card">
 				<h2>Drop Claimable Gift ke Chat Global</h2>
 				<div class="form-grid">
@@ -324,7 +509,7 @@
 		</div>
 	</section>
 
-	<!-- TAB 5: SUPPORT TICKETS -->
+	<!-- TAB 6: SUPPORT TICKETS -->
 	<section class="tab-pane" id="tab-tickets">
 		<div class="card">
 			<div class="row" style="justify-content:space-between; margin-bottom:12px">
@@ -343,7 +528,7 @@
 		</div>
 	</section>
 
-	<!-- TAB 6: AUDIT LOG -->
+	<!-- TAB 7: AUDIT LOG -->
 	<section class="tab-pane" id="tab-logs">
 		<div class="card">
 			<div class="row" style="justify-content:space-between; margin-bottom:10px">
@@ -355,7 +540,6 @@
 	</section>
 </div>
 
-<!-- MODAL FOR USER EDIT / GIFT / INSPECT -->
 <div class="modal-bg" id="user-modal">
 	<div class="modal">
 		<div class="row" style="justify-content:space-between; margin-bottom:10px">
@@ -370,39 +554,60 @@
 (function () {
 	"use strict";
 
-	var state = { page: 1, usersById: {} };
+	var SELF_ID = {{ self_account_id | tojson }};
+	var state = {
+		page: 1,
+		usersById: {},
+		targetAccountId: SELF_ID || "",
+		catalog: null,
+		catalogPromise: null,
+		save: null,
+		selectedAddCode: ""
+	};
 	var logEl = document.getElementById("log");
 
+	function el(tag, cls, txt) {
+		var node = document.createElement(tag);
+		if (cls) node.className = cls;
+		if (txt !== undefined && txt !== null) node.textContent = String(txt);
+		return node;
+	}
+
+	function iconUrl(kind, key) {
+		return "/admin/icon/" + encodeURIComponent(kind) + "/" + encodeURIComponent(key) + ".png";
+	}
+
+	function iconImg(kind, key, cls, alt) {
+		var img = document.createElement("img");
+		img.src = iconUrl(kind, key);
+		img.className = cls || "game-icon";
+		img.alt = alt || key;
+		img.loading = "lazy";
+		return img;
+	}
+
 	function log(msg, cls) {
-		var t = new Date().toLocaleTimeString();
-		var line = document.createElement("span");
-		line.className = cls || "";
-		var ts = document.createElement("span");
-		ts.className = "t";
-		ts.textContent = "[" + t + "] ";
-		line.appendChild(ts);
+		var line = el("span", cls || "");
+		line.appendChild(el("span", "t", "[" + new Date().toLocaleTimeString() + "] "));
 		line.appendChild(document.createTextNode(msg + "\n"));
 		logEl.appendChild(line);
 		logEl.scrollTop = logEl.scrollHeight;
 	}
 
 	function setText(id, val) {
-		var el = document.getElementById(id);
-		if (el) el.textContent = (val === null || val === undefined || val === "") ? "-" : String(val);
+		var node = document.getElementById(id);
+		if (node) node.textContent = (val === null || val === undefined || val === "") ? "-" : String(val);
 	}
 
 	function pillNode(ok, yesTxt, noTxt) {
-		var span = document.createElement("span");
-		span.className = "pill " + (ok ? "ok" : "no");
-		span.textContent = ok ? yesTxt : noTxt;
-		return span;
+		return el("span", "pill " + (ok ? "ok" : "no"), ok ? yesTxt : noTxt);
 	}
 
 	function setPill(id, ok, yesTxt, noTxt) {
-		var el = document.getElementById(id);
-		if (!el) return;
-		el.innerHTML = "";
-		el.appendChild(pillNode(ok, yesTxt, noTxt));
+		var node = document.getElementById(id);
+		if (!node) return;
+		node.innerHTML = "";
+		node.appendChild(pillNode(ok, yesTxt, noTxt));
 	}
 
 	function apiJson(url, payload) {
@@ -423,18 +628,41 @@
 		});
 	}
 
-	// Tabs
-	document.getElementById("tabs").addEventListener("click", function (e) {
-		var btn = e.target.closest(".tab-btn");
-		if (!btn) return;
-		var target = btn.dataset.tab;
-		document.querySelectorAll(".tab-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+	function ensureCatalog() {
+		if (state.catalog) return Promise.resolve(state.catalog);
+		if (state.catalogPromise) return state.catalogPromise;
+		state.catalogPromise = fetch("/admin/catalog.json", { cache: "no-store" })
+			.then(function (r) { return r.json(); })
+			.then(function (cat) {
+				state.catalog = cat;
+				return cat;
+			});
+		return state.catalogPromise;
+	}
+
+	function activateTab(target) {
+		document.querySelectorAll(".tab-btn").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === target); });
 		document.querySelectorAll(".tab-pane").forEach(function (p) { p.classList.toggle("active", p.id === "tab-" + target); });
 		if (target === "users") loadUsers();
 		else if (target === "bots") loadBots();
 		else if (target === "tickets") loadTickets();
+		else if (target === "save-editor") loadSaveWorkspace();
+	}
+
+	document.getElementById("tabs").addEventListener("click", function (e) {
+		var btn = e.target.closest(".tab-btn");
+		if (btn) activateTab(btn.dataset.tab);
 	});
 
+	document.getElementById("sv-subtabs").addEventListener("click", function (e) {
+		var btn = e.target.closest(".subtab-btn");
+		if (!btn) return;
+		var target = btn.dataset.subtab;
+		document.querySelectorAll(".subtab-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+		document.querySelectorAll(".sub-pane").forEach(function (p) { p.classList.toggle("active", p.id === "subtab-" + target); });
+	});
+
+	// --- Overview ------------------------------------------------------------
 	function refreshStatus() {
 		return fetch("/admin/status.json", { cache: "no-store" })
 			.then(function (r) { return r.json(); })
@@ -445,7 +673,6 @@
 				setText("kpi-tickets", s.open_tickets);
 				setText("kpi-bots", s.bots_enabled ? "Active" : "Paused");
 				setText("kpi-shutdown", (s.shutdown_in !== null && s.shutdown_in !== undefined) ? (s.shutdown_in + "s") : "Idle");
-
 				setPill("st-session", s.has_session, "active", "none");
 				setPill("st-valid", s.save_valid, "valid", "n/a");
 				setText("st-world", s.has_session ? (s.world_name + " (#" + s.uid + ")") : "-");
@@ -458,6 +685,379 @@
 			.catch(function (err) { log("status failed: " + err, "err"); });
 	}
 
+	// --- Unified Save, Inventory & Units Editor ------------------------------
+	function populateTargetDropdown() {
+		var sel = document.getElementById("sv-target");
+		return fetch("/admin/users.json?page=1&per_page=100", { cache: "no-store" })
+			.then(function (r) { return r.json(); })
+			.then(function (d) {
+				sel.innerHTML = "";
+				(d.users || []).forEach(function (u) {
+					if (!u.has_save) return;
+					var opt = document.createElement("option");
+					opt.value = String(u.id);
+					opt.textContent = u.username + " (" + (u.island_name || "-") + ") [" + u.role + "]";
+					if (String(u.id) === String(state.targetAccountId)) opt.selected = true;
+					sel.appendChild(opt);
+				});
+				if (!sel.value && sel.options.length) sel.selectedIndex = 0;
+				state.targetAccountId = sel.value || SELF_ID || "";
+			});
+	}
+
+	function loadSaveWorkspace(accountIdOverride) {
+		if (accountIdOverride !== undefined && accountIdOverride !== null) {
+			state.targetAccountId = String(accountIdOverride);
+		}
+		var targetReady = document.getElementById("sv-target").options.length
+			? Promise.resolve()
+			: populateTargetDropdown();
+
+		return Promise.all([ensureCatalog(), targetReady]).then(function () {
+			var sel = document.getElementById("sv-target");
+			if (state.targetAccountId) sel.value = String(state.targetAccountId);
+			var qs = state.targetAccountId ? ("?account_id=" + encodeURIComponent(state.targetAccountId)) : "";
+			return fetch("/admin/save/inspect.json" + qs, { cache: "no-store" })
+				.then(function (r) { return r.json(); })
+				.then(function (d) {
+					if (d.error) {
+						setText("sv-meta", d.error);
+						setPill("sv-valid-pill", false, "Valid", "No Save");
+						return;
+					}
+					state.save = d;
+					state.targetAccountId = String(d.account.id);
+					setPill("sv-valid-pill", d.valid, "Valid", "Invalid");
+					setText("sv-meta", d.worldName + " (UID " + d.player.uid + ") · Lv " + d.player.level + " · " + d.object_count + " objs · Exp " + d.player.expansions_unlocked);
+					renderItemPicker();
+					renderInventory();
+					renderUnits();
+					renderStatsForm();
+					renderQuests();
+					renderBackups();
+					document.getElementById("raw-json").value = "";
+				});
+		});
+	}
+
+	// Inventory Picker + List
+	function matchesCategory(item, cat) {
+		if (!cat) return true;
+		if (cat === "unit") return Boolean(item.unitClass);
+		if (cat === "consumable") return item.type === "consumable";
+		if (cat === "building") return item.type === "building" || (item.type === "Buildable" && !item.unitClass);
+		if (cat === "resource") return item.type === "resource" || item.type === "speedup" || item.type === "energy" || item.type === "energizer";
+		if (cat === "other") return !item.unitClass && item.type !== "consumable" && item.type !== "building";
+		return item.type === cat;
+	}
+
+	function selectAddItem(item) {
+		state.selectedAddCode = item.code;
+		var box = document.getElementById("inv-selected-preview");
+		box.style.display = "flex";
+		box.innerHTML = "";
+		box.appendChild(iconImg("item", item.code, "game-icon sm", item.name));
+		box.appendChild(el("strong", "", item.name + " (" + item.code + ")"));
+		box.appendChild(el("span", "pill", item.type + (item.subtype ? "/" + item.subtype : "")));
+		renderItemPicker();
+	}
+
+	function renderItemPicker() {
+		if (!state.catalog) return;
+		var q = document.getElementById("inv-add-q").value.trim().toLowerCase();
+		var cat = document.getElementById("inv-add-type").value;
+		var box = document.getElementById("inv-picker");
+		box.innerHTML = "";
+		var hits = [];
+		var list = state.catalog.items;
+		for (var i = 0; i < list.length && hits.length < 40; i++) {
+			var it = list[i];
+			if (!matchesCategory(it, cat)) continue;
+			if (!q || it.code.toLowerCase().indexOf(q) !== -1 || it.name.toLowerCase().indexOf(q) !== -1) {
+				hits.push(it);
+			}
+		}
+		if (!hits.length) { box.appendChild(el("span", "hint", "Tidak ada item cocok.")); return; }
+		hits.forEach(function (it) {
+			var btn = el("button", "picker-hit" + (state.selectedAddCode === it.code ? " selected" : ""));
+			btn.type = "button";
+			btn.appendChild(iconImg("item", it.code, "game-icon sm", it.name));
+			var col = el("div", "meta-col");
+			col.appendChild(el("div", "title", it.name));
+			col.appendChild(el("div", "sub", it.code + " · " + (it.subtype || it.type)));
+			btn.appendChild(col);
+			btn.addEventListener("click", function () { selectAddItem(it); });
+			box.appendChild(btn);
+		});
+	}
+
+	function invAction(payload) {
+		payload.account_id = state.targetAccountId;
+		return apiJson("/admin/save/inventory", payload).then(function (r) {
+			if (r.ok && state.save) {
+				state.save.inventory = r.data.inventory;
+				renderInventory();
+			}
+		});
+	}
+
+	function renderInventory() {
+		var inv = (state.save && state.save.inventory) || [];
+		setText("inv-count", inv.length);
+		var q = document.getElementById("inv-filter-q").value.trim().toLowerCase();
+		var cat = document.getElementById("inv-filter-type").value;
+		var grid = document.getElementById("inv-grid");
+		grid.innerHTML = "";
+		var filtered = inv.filter(function (it) {
+			if (!matchesCategory(it, cat)) return false;
+			if (!q) return true;
+			return it.code.toLowerCase().indexOf(q) !== -1 || it.name.toLowerCase().indexOf(q) !== -1;
+		});
+		if (!filtered.length) { grid.appendChild(el("div", "hint", "Inventory kosong untuk filter ini.")); return; }
+
+		filtered.forEach(function (it) {
+			var card = el("div", "item-card");
+			var head = el("div", "item-head");
+			head.appendChild(iconImg("item", it.code, "game-icon", it.name));
+			var meta = el("div", "meta-col");
+			meta.appendChild(el("div", "title", it.name));
+			var sub = el("div", "sub");
+			sub.appendChild(el("span", "pill", it.code));
+			sub.appendChild(el("span", "", it.type + (it.subtype ? "/" + it.subtype : "")));
+			meta.appendChild(sub);
+			head.appendChild(meta);
+			card.appendChild(head);
+
+			var ctrl = el("div", "row");
+			var qtyInp = document.createElement("input");
+			qtyInp.type = "number";
+			qtyInp.min = "0";
+			qtyInp.value = it.qty;
+			qtyInp.className = "narrow";
+			var setBtn = el("button", "sm primary", "Set");
+			setBtn.addEventListener("click", function () { invAction({ action: "set", code: it.code, qty: qtyInp.value }); });
+			var p1Btn = el("button", "sm", "+1");
+			p1Btn.addEventListener("click", function () { invAction({ action: "add", code: it.code, qty: 1 }); });
+			var p10Btn = el("button", "sm", "+10");
+			p10Btn.addEventListener("click", function () { invAction({ action: "add", code: it.code, qty: 10 }); });
+			var remBtn = el("button", "sm danger", "Remove");
+			remBtn.addEventListener("click", function () { invAction({ action: "remove", code: it.code }); });
+			ctrl.appendChild(qtyInp); ctrl.appendChild(setBtn); ctrl.appendChild(p1Btn); ctrl.appendChild(p10Btn); ctrl.appendChild(remBtn);
+			card.appendChild(ctrl);
+			grid.appendChild(card);
+		});
+	}
+
+	// Unit Level & Upgrades
+	function unitAction(payload) {
+		payload.account_id = state.targetAccountId;
+		return apiJson("/admin/save/units", payload).then(function (r) {
+			if (r.ok && state.save) {
+				state.save.research = r.data.research || {};
+				renderUnits();
+			}
+		});
+	}
+
+	function starString(cur, max) {
+		var s = "";
+		for (var i = 0; i < max; i++) s += (i < cur ? "★" : "☆");
+		return s;
+	}
+
+	function renderUnits() {
+		if (!state.catalog || !state.save) return;
+		var q = document.getElementById("un-q").value.trim().toLowerCase();
+		var scope = document.getElementById("un-scope").value;
+		var theatre = document.getElementById("un-theatre").value;
+		var ownedSet = {};
+		(state.save.owned_units || []).forEach(function (c) { ownedSet[c] = true; });
+		var research = state.save.research || {};
+		var upgradesMeta = state.catalog.upgrades || {};
+
+		var units = state.catalog.units.filter(function (u) {
+			if (scope === "owned" && !ownedSet[u.code] && !(research[u.code] && research[u.code].length)) return false;
+			if (scope === "upgradable" && !u.upgrades.length) return false;
+			if (theatre && u.subtype !== theatre) return false;
+			if (q && u.code.toLowerCase().indexOf(q) === -1 && u.name.toLowerCase().indexOf(q) === -1) return false;
+			return true;
+		});
+
+		var grid = document.getElementById("un-grid");
+		grid.innerHTML = "";
+		if (!units.length) {
+			grid.appendChild(el("div", "hint", scope === "owned" ? "Belum ada unit owned/upgraded — ubah filter ke 'All Upgradable Units' untuk edit unit mana saja." : "Tidak ada unit cocok."));
+			return;
+		}
+
+		units.slice(0, 60).forEach(function (u) {
+			var activeList = research[u.code] || [];
+			var activeSet = {};
+			activeList.forEach(function (c) { activeSet[c] = true; });
+			var maxLv = u.upgrades.length;
+			var curLv = activeList.length;
+
+			var card = el("div", "unit-card");
+			var head = el("div", "unit-head");
+			head.appendChild(iconImg("item", u.code, "game-icon", u.name));
+			var meta = el("div", "meta-col");
+			meta.appendChild(el("div", "title", u.name));
+			var sub = el("div", "sub");
+			if (u.unitClass) sub.appendChild(iconImg("class", u.unitClass, "res-icon", u.unitClass));
+			sub.appendChild(el("span", "pill", u.code));
+			sub.appendChild(el("span", "", (u.subtype || "unit").toUpperCase() + " · T" + u.tier + (u.strength ? " · HP " + u.strength : "")));
+			meta.appendChild(sub);
+			head.appendChild(meta);
+			card.appendChild(head);
+
+			var lvRow = el("div", "row");
+			if (maxLv > 0) {
+				lvRow.appendChild(el("span", "stars", starString(curLv, maxLv)));
+				lvRow.appendChild(el("span", "pill ok", "Lv " + curLv + "/" + maxLv));
+				var minus = el("button", "sm", "-1");
+				minus.disabled = curLv <= 0;
+				minus.addEventListener("click", function () { unitAction({ mode: "set_level", unit_code: u.code, level: Math.max(0, curLv - 1) }); });
+				var plus = el("button", "sm primary", "+1");
+				plus.disabled = curLv >= maxLv;
+				plus.addEventListener("click", function () { unitAction({ mode: "set_level", unit_code: u.code, level: Math.min(maxLv, curLv + 1) }); });
+				var maxBtn = el("button", "sm good", "Max");
+				maxBtn.addEventListener("click", function () { unitAction({ mode: "set_level", unit_code: u.code, level: maxLv }); });
+				lvRow.appendChild(minus); lvRow.appendChild(plus); lvRow.appendChild(maxBtn);
+			} else {
+				lvRow.appendChild(el("span", "pill", "No Upgrade Tree"));
+			}
+			var addInvBtn = el("button", "sm", "+1 Inv");
+			addInvBtn.addEventListener("click", function () { invAction({ action: "add", code: u.code, qty: 1 }); });
+			lvRow.appendChild(addInvBtn);
+			card.appendChild(lvRow);
+
+			if (maxLv > 0) {
+				var upRow = el("div", "upg-row");
+				u.upgrades.forEach(function (ucode) {
+					var um = upgradesMeta[ucode] || { desc: ucode, name: ucode };
+					var isOn = Boolean(activeSet[ucode]);
+					var chip = el("button", "upg-chip" + (isOn ? " on" : ""));
+					chip.type = "button";
+					chip.title = um.name + " (" + ucode + "): " + um.desc;
+					chip.appendChild(iconImg("item", ucode, "", um.desc));
+					chip.appendChild(document.createTextNode(um.desc));
+					chip.addEventListener("click", function () {
+						unitAction({ mode: "toggle_upgrade", unit_code: u.code, upgrade_code: ucode, enabled: !isOn });
+					});
+					upRow.appendChild(chip);
+				});
+				card.appendChild(upRow);
+			}
+			grid.appendChild(card);
+		});
+	}
+
+	// Stats, Resources & Quests
+	function renderStatsForm() {
+		if (!state.save) return;
+		var p = state.save.player || {};
+		var r = state.save.resources || {};
+		var rng = state.save.rng || {};
+		var specs = [
+			["worldName", "Island Name", "text", state.save.worldName || "", ""],
+			["titanName", "Titan Name", "text", state.save.titanName || "", ""],
+			["level", "Player Level", "number", p.level ?? 1, "xp"],
+			["xp", "Player XP", "number", p.xp ?? 0, "xp"],
+			["cash", "Empire Cash", "number", p.cash ?? 0, "cash"],
+			["coins", "Coins", "number", r.coins ?? 0, "coins"],
+			["energy", "Energy", "number", p.energy ?? 0, "energy"],
+			["energyMax", "Energy Max", "number", p.energyMax ?? 100, "energy"],
+			["wood", "Wood", "number", r.wood ?? 0, "wood"],
+			["oil", "Oil", "number", r.oil ?? 0, "oil"],
+			["aluminum", "Aluminum", "number", r.aluminum ?? 0, "aluminum"],
+			["copper", "Copper", "number", r.copper ?? 0, "copper"],
+			["gold", "Gold", "number", r.gold ?? 0, "gold"],
+			["iron", "Iron", "number", r.iron ?? 0, "iron"],
+			["uranium", "Uranium", "number", r.uranium ?? 0, "uranium"],
+			["randSeedW", "RNG Seed W", "number", rng.w ?? 5445, ""],
+			["randSeedZ", "RNG Seed Z", "number", rng.z ?? 844, ""]
+		];
+		var grid = document.getElementById("sv-stats-grid");
+		grid.innerHTML = "";
+		specs.forEach(function (sp) {
+			var box = el("div", "field");
+			var lbl = el("label");
+			if (sp[4]) lbl.appendChild(iconImg("resource", sp[4], "res-icon", sp[1]));
+			lbl.appendChild(document.createTextNode(sp[1]));
+			var inp = document.createElement("input");
+			inp.type = sp[2];
+			inp.value = sp[3];
+			inp.dataset.statKey = sp[0];
+			box.appendChild(lbl); box.appendChild(inp); grid.appendChild(box);
+		});
+
+		// Player Ore select
+		var oreBox = el("div", "field");
+		var oreLbl = el("label", "", "Primary Player Ore");
+		var oreSel = document.createElement("select");
+		oreSel.dataset.statKey = "playerResourceType";
+		[[3, "Aluminum"], [4, "Copper"], [5, "Gold"], [6, "Iron"], [7, "Uranium"]].forEach(function (o) {
+			var opt = document.createElement("option");
+			opt.value = String(o[0]);
+			opt.textContent = o[1];
+			if (Number(p.playerResourceType) === o[0]) opt.selected = true;
+			oreSel.appendChild(opt);
+		});
+		oreBox.appendChild(oreLbl); oreBox.appendChild(oreSel); grid.appendChild(oreBox);
+	}
+
+	function renderQuestBucket(boxId, rows, actions) {
+		var q = document.getElementById("q-filter").value.trim().toLowerCase();
+		var box = document.getElementById(boxId);
+		box.innerHTML = "";
+		var hits = rows.filter(function (pair) {
+			return !q || pair[0].toLowerCase().indexOf(q) !== -1 || pair[1].toLowerCase().indexOf(q) !== -1;
+		});
+		if (!hits.length) { box.appendChild(el("div", "hint", "Kosong.")); return; }
+		hits.slice(0, 80).forEach(function (pair) {
+			var row = el("div", "quest-row");
+			row.appendChild(el("span", "", pair[1] + " (" + pair[0] + ")"));
+			var btns = el("div", "row");
+			actions.forEach(function (act) {
+				var b = el("button", "sm " + act[2], act[1]);
+				b.addEventListener("click", function () {
+					apiJson("/admin/save/quests", { account_id: state.targetAccountId, action: act[0], quest_code: pair[0] })
+						.then(function (r) { if (r.ok && state.save) { state.save.quests = r.data.quests; renderQuests(); } });
+				});
+				btns.appendChild(b);
+			});
+			row.appendChild(btns); box.appendChild(row);
+		});
+	}
+
+	function renderQuests() {
+		if (!state.save || !state.save.quests) return;
+		var qb = state.save.quests;
+		renderQuestBucket("q-open-list", qb.not_started || [], [["unlock", "Unlock", "primary"]]);
+		renderQuestBucket("q-active-list", qb.incomplete || [], [["complete", "Complete", "good"], ["remove", "Del", "danger"]]);
+		renderQuestBucket("q-done-list", qb.complete || [], [["remove", "Del", "danger"]]);
+	}
+
+	function renderBackups() {
+		var box = document.getElementById("sv-backups-list");
+		box.innerHTML = "";
+		var list = (state.save && state.save.backups) || [];
+		if (!list.length) { box.textContent = "Belum ada backup tersimpan."; return; }
+		list.forEach(function (b) {
+			var row = el("div", "row");
+			row.style.marginBottom = "6px";
+			row.appendChild(el("span", "", b.label));
+			var btn = el("button", "sm primary", "Restore");
+			btn.addEventListener("click", function () {
+				if (!confirm("Restore backup ini ke target save?")) return;
+				apiJson("/admin/save/restore", { account_id: state.targetAccountId, index: b.index })
+					.then(function (r) { if (r.ok) loadSaveWorkspace(); });
+			});
+			row.appendChild(btn); box.appendChild(row);
+		});
+	}
+
+	// --- Players Directory, Bots & Tickets -----------------------------------
 	function loadUsers() {
 		var q = encodeURIComponent(document.getElementById("u-search").value.trim());
 		var role = encodeURIComponent(document.getElementById("u-role").value);
@@ -471,57 +1071,29 @@
 				setText("u-page-info", "Page " + (d.page || 1) + " / " + (d.pages || 1) + " (" + (d.total || 0) + " total)");
 				document.getElementById("u-prev").disabled = (d.page || 1) <= 1;
 				document.getElementById("u-next").disabled = (d.page || 1) >= (d.pages || 1);
-
 				if (!rows.length) {
-					var emptyTr = document.createElement("tr");
-					var emptyTd = document.createElement("td");
-					emptyTd.colSpan = 11;
-					emptyTd.className = "hint";
-					emptyTd.textContent = "Tidak ada user cocok.";
-					emptyTr.appendChild(emptyTd);
-					body.appendChild(emptyTr);
+					var trEmpty = el("tr");
+					var tdEmpty = el("td", "hint", "Tidak ada user cocok.");
+					tdEmpty.colSpan = 11;
+					trEmpty.appendChild(tdEmpty); body.appendChild(trEmpty);
 					return;
 				}
-
 				rows.forEach(function (u) {
 					state.usersById[u.id] = u;
-					var tr = document.createElement("tr");
-					function addTd(txt, bold) {
-						var td = document.createElement("td");
-						if (bold) {
-							var b = document.createElement("strong");
-							b.textContent = txt;
-							td.appendChild(b);
-						} else {
-							td.textContent = txt;
-						}
-						tr.appendChild(td);
-						return td;
-					}
-					addTd(u.id);
-					addTd(u.username, true);
-					addTd(u.island_name || "-");
-
-					var tdRole = document.createElement("td");
-					var rp = document.createElement("span");
-					rp.className = "pill " + (u.role === "admin" ? "ok" : (u.role === "bot" ? "warn" : ""));
-					rp.textContent = u.role;
-					tdRole.appendChild(rp);
-					tr.appendChild(tdRole);
-
-					var tdSt = document.createElement("td");
-					tdSt.appendChild(pillNode(!u.is_suspended, "Active", "Suspended"));
-					tr.appendChild(tdSt);
-
-					addTd(u.level == null ? "-" : u.level);
-					addTd(u.cash == null ? "-" : u.cash);
-					addTd(u.coins == null ? "-" : u.coins);
-					addTd(u.has_save ? (u.wood + "/" + u.oil + "/" + u.iron) : "-");
-					addTd(u.has_save ? u.object_count : "-");
-
-					var tdAct = document.createElement("td");
-					tdAct.className = "row";
+					var tr = el("tr");
+					tr.appendChild(el("td", "", u.id));
+					var tdU = el("td"); tdU.appendChild(el("strong", "", u.username)); tr.appendChild(tdU);
+					tr.appendChild(el("td", "", u.island_name || "-"));
+					var tdRole = el("td"); tdRole.appendChild(el("span", "pill " + (u.role === "admin" ? "ok" : (u.role === "bot" ? "warn" : "")), u.role)); tr.appendChild(tdRole);
+					var tdSt = el("td"); tdSt.appendChild(pillNode(!u.is_suspended, "Active", "Suspended")); tr.appendChild(tdSt);
+					tr.appendChild(el("td", "", u.level == null ? "-" : u.level));
+					tr.appendChild(el("td", "", u.cash == null ? "-" : u.cash));
+					tr.appendChild(el("td", "", u.coins == null ? "-" : u.coins));
+					tr.appendChild(el("td", "", u.has_save ? (u.wood + "/" + u.oil + "/" + u.iron) : "-"));
+					tr.appendChild(el("td", "", u.has_save ? u.object_count : "-"));
+					var tdAct = el("td", "row");
 					[
+						["open_save", "Save/Units", "sm primary"],
 						["inspect", "Inspect", "sm"],
 						["edit", "Edit", "sm"],
 						["gift", "Gift", "sm good"],
@@ -529,41 +1101,33 @@
 						["suspend", u.is_suspended ? "Unsuspend" : "Suspend", "sm"],
 						["delete", "Del", "sm danger"]
 					].forEach(function (spec) {
-						var b = document.createElement("button");
-						b.className = spec[2];
-						b.dataset.uact = spec[0];
-						b.dataset.uid = u.id;
-						b.textContent = spec[1];
+						var b = el("button", spec[2], spec[1]);
+						b.dataset.uact = spec[0]; b.dataset.uid = u.id;
 						tdAct.appendChild(b);
 					});
 					tr.appendChild(tdAct);
 					body.appendChild(tr);
 				});
-			})
-			.catch(function (err) { log("users load failed: " + err, "err"); });
+			});
 	}
 
 	var modal = document.getElementById("user-modal");
 	var umBody = document.getElementById("um-body");
 	document.getElementById("um-close").addEventListener("click", function () { modal.classList.remove("open"); });
 	modal.addEventListener("click", function (e) { if (e.target === modal) modal.classList.remove("open"); });
-
-	function openModal(title, renderFn) {
-		setText("um-title", title);
-		umBody.innerHTML = "";
-		renderFn(umBody);
-		modal.classList.add("open");
-	}
+	function openModal(title, fn) { setText("um-title", title); umBody.innerHTML = ""; fn(umBody); modal.classList.add("open"); }
 
 	document.getElementById("users-body").addEventListener("click", function (e) {
 		var btn = e.target.closest("button[data-uact]");
 		if (!btn) return;
-		var uid = parseInt(btn.dataset.uid, 10);
-		var act = btn.dataset.uact;
-		var u = state.usersById[uid];
+		var uid = parseInt(btn.dataset.uid, 10), act = btn.dataset.uact, u = state.usersById[uid];
 		if (!u) return;
 
-		if (act === "suspend") {
+		if (act === "open_save") {
+			state.targetAccountId = String(uid);
+			activateTab("save-editor");
+			loadSaveWorkspace(uid);
+		} else if (act === "suspend") {
 			apiJson("/admin/users/" + uid + "/suspend", {}).then(loadUsers);
 		} else if (act === "role") {
 			var nextRole = u.role === "admin" ? "player" : "admin";
@@ -576,21 +1140,19 @@
 			}
 		} else if (act === "inspect") {
 			openModal("Inspect Save — " + u.username, function (box) {
-				box.textContent = "Loading save summary...";
+				box.textContent = "Loading...";
 				fetch("/admin/users/" + uid + "/inspect.json", { cache: "no-store" })
 					.then(function (r) { return r.json(); })
 					.then(function (d) {
-						if (d.error) { box.textContent = d.error; return; }
-						var pre = document.createElement("pre");
+						var pre = el("pre", "", JSON.stringify(d, null, 2));
 						pre.style.cssText = "background:#0b0e15;padding:10px;border-radius:8px;overflow:auto;font-size:12px";
-						pre.textContent = JSON.stringify(d, null, 2);
-						box.innerHTML = "";
-						box.appendChild(pre);
+						box.innerHTML = ""; box.appendChild(pre);
 					});
 			});
-		} else if (act === "edit") {
-			openModal("Edit Player — " + u.username, function (box) {
-				var fields = [
+		} else if (act === "edit" || act === "gift") {
+			var isEdit = act === "edit";
+			openModal((isEdit ? "Edit Player — " : "Send Gift — ") + u.username, function (box) {
+				var fields = isEdit ? [
 					["island_name", "Island Name", "text", u.island_name || ""],
 					["password", "New Password (optional)", "password", ""],
 					["level", "Level", "number", u.level ?? ""],
@@ -601,175 +1163,139 @@
 					["wood", "Wood", "number", u.wood ?? ""],
 					["oil", "Oil", "number", u.oil ?? ""],
 					["iron", "Iron", "number", u.iron ?? ""]
+				] : [
+					["cash", "+ Cash", "number", "0"], ["coins", "+ Coins", "number", "0"],
+					["wood", "+ Wood", "number", "0"], ["oil", "+ Oil", "number", "0"],
+					["iron", "+ Iron", "number", "0"], ["energy", "+ Energy", "number", "0"],
+					["item_code", "Item Code", "text", ""], ["item_count", "Item Qty", "number", "0"]
 				];
-				var grid = document.createElement("div");
-				grid.className = "form-grid";
-				var inputs = {};
+				var grid = el("div", "form-grid"), inputs = {};
 				fields.forEach(function (f) {
-					var d = document.createElement("div");
-					d.className = "field";
-					var lb = document.createElement("label");
-					lb.textContent = f[1];
-					var inp = document.createElement("input");
-					inp.type = f[2];
-					inp.value = f[3];
-					inputs[f[0]] = inp;
-					d.appendChild(lb); d.appendChild(inp); grid.appendChild(d);
+					var fd = el("div", "field");
+					fd.appendChild(el("label", "", f[1]));
+					var inp = document.createElement("input"); inp.type = f[2]; inp.value = f[3];
+					inputs[f[0]] = inp; fd.appendChild(inp); grid.appendChild(fd);
 				});
-				var saveBtn = document.createElement("button");
-				saveBtn.className = "primary";
-				saveBtn.style.marginTop = "14px";
-				saveBtn.textContent = "Save Changes";
-				saveBtn.addEventListener("click", function () {
+				var submit = el("button", isEdit ? "primary" : "good", isEdit ? "Save Changes" : "Send Direct Gift");
+				submit.style.marginTop = "14px";
+				submit.addEventListener("click", function () {
 					var payload = {};
-					Object.keys(inputs).forEach(function (k) {
-						var v = inputs[k].value;
-						if (v !== "") payload[k] = v;
-					});
-					apiJson("/admin/users/" + uid + "/edit", payload).then(function (r) {
-						if (r.ok) { modal.classList.remove("open"); loadUsers(); }
-					});
+					Object.keys(inputs).forEach(function (k) { if (!isEdit || inputs[k].value !== "") payload[k] = inputs[k].value; });
+					apiJson("/admin/users/" + uid + "/" + act, payload).then(function (r) { if (r.ok) { modal.classList.remove("open"); loadUsers(); } });
 				});
-				box.appendChild(grid);
-				box.appendChild(saveBtn);
-			});
-		} else if (act === "gift") {
-			openModal("Send Gift — " + u.username, function (box) {
-				var fields = [
-					["cash", "+ Cash", "number", "0"],
-					["coins", "+ Coins", "number", "0"],
-					["wood", "+ Wood", "number", "0"],
-					["oil", "+ Oil", "number", "0"],
-					["iron", "+ Iron", "number", "0"],
-					["energy", "+ Energy", "number", "0"],
-					["item_code", "Item Code", "text", ""],
-					["item_count", "Item Qty", "number", "0"]
-				];
-				var grid = document.createElement("div");
-				grid.className = "form-grid";
-				var inputs = {};
-				fields.forEach(function (f) {
-					var d = document.createElement("div");
-					d.className = "field";
-					var lb = document.createElement("label");
-					lb.textContent = f[1];
-					var inp = document.createElement("input");
-					inp.type = f[2];
-					inp.value = f[3];
-					inputs[f[0]] = inp;
-					d.appendChild(lb); d.appendChild(inp); grid.appendChild(d);
-				});
-				var sendBtn = document.createElement("button");
-				sendBtn.className = "good";
-				sendBtn.style.marginTop = "14px";
-				sendBtn.textContent = "Send Direct Gift";
-				sendBtn.addEventListener("click", function () {
-					var payload = {};
-					Object.keys(inputs).forEach(function (k) { payload[k] = inputs[k].value; });
-					apiJson("/admin/users/" + uid + "/gift", payload).then(function (r) {
-						if (r.ok) { modal.classList.remove("open"); loadUsers(); }
-					});
-				});
-				box.appendChild(grid);
-				box.appendChild(sendBtn);
+				box.appendChild(grid); box.appendChild(submit);
 			});
 		}
 	});
 
 	function loadBots() {
-		fetch("/admin/bots.json", { cache: "no-store" })
-			.then(function (r) { return r.json(); })
-			.then(function (d) {
-				setPill("bot-status-pill", d.enabled, "Enabled", "Paused");
-				document.getElementById("bot-interval").value = d.interval_seconds || 1800;
-				document.getElementById("bot-max-target").value = d.max_bots_per_target || 2;
-				document.getElementById("bot-min-lvl").value = d.min_target_level || 3;
-
-				var body = document.getElementById("bots-body");
-				body.innerHTML = "";
-				(d.bots || []).forEach(function (b) {
-					var tr = document.createElement("tr");
-					[b.username, b.island_name, b.zid, b.level, (b.layout_version || "v4") + " (" + (b.object_count || 0) + " obj)", b.active_invasions || 0, b.ready ? "Ready" : "Missing"].forEach(function (v) {
-						var td = document.createElement("td");
-						td.textContent = v;
-						tr.appendChild(td);
-					});
-					body.appendChild(tr);
+		fetch("/admin/bots.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+			setPill("bot-status-pill", d.enabled, "Enabled", "Paused");
+			document.getElementById("bot-interval").value = d.interval_seconds || 1800;
+			document.getElementById("bot-max-target").value = d.max_bots_per_target || 2;
+			document.getElementById("bot-min-lvl").value = d.min_target_level || 3;
+			var body = document.getElementById("bots-body"); body.innerHTML = "";
+			(d.bots || []).forEach(function (b) {
+				var tr = el("tr");
+				[b.username, b.island_name, b.zid, b.level, (b.layout_version || "v4") + " (" + (b.object_count || 0) + " obj)", b.active_invasions || 0, b.ready ? "Ready" : "Missing"].forEach(function (v) {
+					tr.appendChild(el("td", "", v));
 				});
-			})
-			.catch(function (err) { log("bots load failed: " + err, "err"); });
+				body.appendChild(tr);
+			});
+		});
 	}
 
 	function loadTickets() {
 		var status = encodeURIComponent(document.getElementById("tk-filter").value);
-		fetch("/admin/tickets.json?status=" + status, { cache: "no-store" })
-			.then(function (r) { return r.json(); })
-			.then(function (d) {
-				var list = document.getElementById("tickets-list");
-				list.innerHTML = "";
-				var rows = d.tickets || [];
-				if (!rows.length) { list.textContent = "Tidak ada tiket untuk filter ini."; return; }
-				rows.forEach(function (t) {
-					var card = document.createElement("div");
-					card.className = "ticket-card";
-					var head = document.createElement("div");
-					head.className = "ticket-head";
-					var title = document.createElement("strong");
-					title.textContent = "#" + t.id + " [" + t.username + " / " + t.island_name + "] " + t.subject;
-					var badge = document.createElement("span");
-					badge.className = "pill " + (t.status === "open" ? "warn" : (t.status === "replied" ? "ok" : ""));
-					badge.textContent = t.status;
-					head.appendChild(title);
-					head.appendChild(badge);
-					card.appendChild(head);
-
-					var msg = document.createElement("div");
-					msg.className = "ticket-msg";
-					msg.textContent = t.message;
-					card.appendChild(msg);
-
-					var row = document.createElement("div");
-					row.className = "row";
-					var inp = document.createElement("input");
-					inp.type = "text";
-					inp.className = "grow";
-					inp.placeholder = "Balasan admin...";
-					inp.value = t.admin_reply || "";
-					var bReply = document.createElement("button");
-					bReply.className = "primary sm";
-					bReply.textContent = "Reply";
-					bReply.addEventListener("click", function () {
-						apiJson("/admin/tickets/" + t.id + "/reply", { reply: inp.value, status: "replied" }).then(loadTickets);
-					});
-					var bClose = document.createElement("button");
-					bClose.className = "sm";
-					bClose.textContent = "Close";
-					bClose.addEventListener("click", function () {
-						apiJson("/admin/tickets/" + t.id + "/reply", { reply: inp.value, status: "closed" }).then(loadTickets);
-					});
-					row.appendChild(inp); row.appendChild(bReply); row.appendChild(bClose);
-					card.appendChild(row);
-					list.appendChild(card);
-				});
+		fetch("/admin/tickets.json?status=" + status, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+			var list = document.getElementById("tickets-list"); list.innerHTML = "";
+			var rows = d.tickets || [];
+			if (!rows.length) { list.textContent = "Tidak ada tiket untuk filter ini."; return; }
+			rows.forEach(function (t) {
+				var card = el("div", "ticket-card"), head = el("div", "ticket-head");
+				head.appendChild(el("strong", "", "#" + t.id + " [" + t.username + " / " + t.island_name + "] " + t.subject));
+				head.appendChild(el("span", "pill " + (t.status === "open" ? "warn" : (t.status === "replied" ? "ok" : "")), t.status));
+				card.appendChild(head);
+				card.appendChild(el("div", "ticket-msg", t.message));
+				var row = el("div", "row"), inp = document.createElement("input");
+				inp.type = "text"; inp.className = "grow"; inp.placeholder = "Balasan admin..."; inp.value = t.admin_reply || "";
+				var bReply = el("button", "primary sm", "Reply");
+				bReply.addEventListener("click", function () { apiJson("/admin/tickets/" + t.id + "/reply", { reply: inp.value, status: "replied" }).then(loadTickets); });
+				var bClose = el("button", "sm", "Close");
+				bClose.addEventListener("click", function () { apiJson("/admin/tickets/" + t.id + "/reply", { reply: inp.value, status: "closed" }).then(loadTickets); });
+				row.appendChild(inp); row.appendChild(bReply); row.appendChild(bClose); card.appendChild(row); list.appendChild(card);
 			});
+		});
 	}
 
-	// Control Bindings
-	document.getElementById("btn-shutdown").addEventListener("click", function () {
-		var secs = parseInt(document.getElementById("shutdown-secs").value, 10) || 30;
-		apiJson("/admin/shutdown", { seconds: secs }).then(refreshStatus);
+	// Bindings
+	document.getElementById("sv-target").addEventListener("change", function (e) { loadSaveWorkspace(e.target.value); });
+	document.getElementById("sv-reload").addEventListener("click", function () { loadSaveWorkspace(); });
+	[["sv-qa-cash", "gazillionaire"], ["sv-qa-exp", "unlock_all_expansions"], ["sv-qa-contracts", "unlock_all_contracts"], ["sv-qa-deprog", "deprogress_map"]].forEach(function (pair) {
+		document.getElementById(pair[0]).addEventListener("click", function () {
+			apiJson("/admin/save/patch", { account_id: state.targetAccountId, action: pair[1] }).then(function (r) { if (r.ok) loadSaveWorkspace(); });
+		});
 	});
-	document.getElementById("btn-shutdown-cancel").addEventListener("click", function () {
-		apiJson("/admin/shutdown/cancel", {}).then(refreshStatus);
+	document.getElementById("sv-qa-lv85").addEventListener("click", function () {
+		apiJson("/admin/save/patch", { account_id: state.targetAccountId, level: 85, sync_xp: true }).then(function (r) { if (r.ok) loadSaveWorkspace(); });
 	});
-	document.getElementById("btn-refresh-all").addEventListener("click", refreshStatus);
+	document.getElementById("sv-stats-save").addEventListener("click", function () {
+		var payload = { account_id: state.targetAccountId, sync_xp: document.getElementById("sv-sync-xp").checked };
+		document.querySelectorAll("#sv-stats-grid [data-stat-key]").forEach(function (inp) {
+			if (inp.value !== "") payload[inp.dataset.statKey] = inp.value;
+		});
+		apiJson("/admin/save/patch", payload).then(function (r) { if (r.ok) { loadSaveWorkspace(); refreshStatus(); } });
+	});
 
+	document.getElementById("inv-add-q").addEventListener("input", renderItemPicker);
+	document.getElementById("inv-add-type").addEventListener("change", renderItemPicker);
+	document.getElementById("inv-add-btn").addEventListener("click", function () {
+		var code = state.selectedAddCode || document.getElementById("inv-add-q").value.trim().toUpperCase();
+		var qty = parseInt(document.getElementById("inv-add-qty").value, 10) || 1;
+		if (!code) return;
+		invAction({ action: "add", code: code, qty: qty });
+	});
+	document.getElementById("inv-filter-q").addEventListener("input", renderInventory);
+	document.getElementById("inv-filter-type").addEventListener("change", renderInventory);
+	document.getElementById("inv-clean-btn").addEventListener("click", function () { invAction({ action: "clear_zero" }); });
+
+	document.getElementById("un-q").addEventListener("input", renderUnits);
+	document.getElementById("un-scope").addEventListener("change", renderUnits);
+	document.getElementById("un-theatre").addEventListener("change", renderUnits);
+	document.getElementById("un-max-owned").addEventListener("click", function () { unitAction({ mode: "bulk", scope: "owned", action: "max" }); });
+	document.getElementById("un-max-all").addEventListener("click", function () {
+		if (confirm("Max upgrade semua unit di game untuk save ini?")) unitAction({ mode: "bulk", scope: "all", action: "max" });
+	});
+	document.getElementById("un-reset-owned").addEventListener("click", function () {
+		if (confirm("Reset semua upgrade unit yang dimiliki?")) unitAction({ mode: "bulk", scope: "owned", action: "reset" });
+	});
+
+	document.getElementById("q-filter").addEventListener("input", renderQuests);
+	document.getElementById("raw-load-btn").addEventListener("click", function () {
+		var qs = state.targetAccountId ? ("?account_id=" + encodeURIComponent(state.targetAccountId)) : "";
+		fetch("/admin/save/raw.json" + qs, { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (d) {
+			document.getElementById("raw-json").value = JSON.stringify(d.savegame, null, 2);
+		});
+	});
+	document.getElementById("raw-save-btn").addEventListener("click", function () {
+		if (!confirm("Simpan Raw JSON ini ke save?")) return;
+		apiJson("/admin/save/raw", {
+			account_id: state.targetAccountId,
+			savegame: document.getElementById("raw-json").value,
+			message: document.getElementById("raw-msg").value
+		}).then(function (r) { if (r.ok) loadSaveWorkspace(); });
+	});
+
+	document.getElementById("btn-shutdown").addEventListener("click", function () {
+		apiJson("/admin/shutdown", { seconds: parseInt(document.getElementById("shutdown-secs").value, 10) || 30 }).then(refreshStatus);
+	});
+	document.getElementById("btn-shutdown-cancel").addEventListener("click", function () { apiJson("/admin/shutdown/cancel", {}).then(refreshStatus); });
+	document.getElementById("btn-refresh-all").addEventListener("click", refreshStatus);
 	document.getElementById("u-reload").addEventListener("click", function () { state.page = 1; loadUsers(); });
 	document.getElementById("u-search").addEventListener("keydown", function (e) { if (e.key === "Enter") { state.page = 1; loadUsers(); } });
 	document.getElementById("u-role").addEventListener("change", function () { state.page = 1; loadUsers(); });
 	document.getElementById("u-prev").addEventListener("click", function () { if (state.page > 1) { state.page -= 1; loadUsers(); } });
 	document.getElementById("u-next").addEventListener("click", function () { state.page += 1; loadUsers(); });
-
 	document.getElementById("bot-toggle-btn").addEventListener("click", function () { apiJson("/admin/bots/toggle", {}).then(function () { loadBots(); refreshStatus(); }); });
 	document.getElementById("bot-trigger-btn").addEventListener("click", function () { apiJson("/admin/bots/trigger", {}).then(loadBots); });
 	document.getElementById("bot-save-cfg").addEventListener("click", function () {
@@ -779,33 +1305,27 @@
 			min_target_level: parseInt(document.getElementById("bot-min-lvl").value, 10)
 		}).then(loadBots);
 	});
-
 	document.getElementById("bc-send").addEventListener("click", function () {
 		var txt = document.getElementById("bc-text").value.trim();
-		if (!txt) return;
-		apiJson("/admin/drop-gift", { broadcast_only: true, note: txt }).then(function (r) {
-			if (r.ok) document.getElementById("bc-text").value = "";
-		});
+		if (txt) apiJson("/admin/drop-gift", { broadcast_only: true, note: txt }).then(function (r) { if (r.ok) document.getElementById("bc-text").value = ""; });
 	});
 	document.getElementById("dr-send").addEventListener("click", function () {
 		apiJson("/admin/drop-gift", {
-			note: document.getElementById("dr-note").value,
-			cash: document.getElementById("dr-cash").value,
-			coins: document.getElementById("dr-coins").value,
-			wood: document.getElementById("dr-wood").value,
-			oil: document.getElementById("dr-oil").value,
-			iron: document.getElementById("dr-iron").value,
-			energy: document.getElementById("dr-energy").value,
-			item_code: document.getElementById("dr-item").value,
-			item_count: document.getElementById("dr-count").value,
-			max_claims: document.getElementById("dr-max").value
+			note: document.getElementById("dr-note").value, cash: document.getElementById("dr-cash").value,
+			coins: document.getElementById("dr-coins").value, wood: document.getElementById("dr-wood").value,
+			oil: document.getElementById("dr-oil").value, iron: document.getElementById("dr-iron").value,
+			energy: document.getElementById("dr-energy").value, item_code: document.getElementById("dr-item").value,
+			item_count: document.getElementById("dr-count").value, max_claims: document.getElementById("dr-max").value
 		});
 	});
-
 	document.getElementById("tk-filter").addEventListener("change", loadTickets);
 	document.getElementById("tk-reload").addEventListener("click", loadTickets);
 	document.getElementById("log-clear").addEventListener("click", function () { logEl.innerHTML = ""; });
 
+	var params = new URLSearchParams(window.location.search);
+	if (params.get("tab") === "save-editor" || window.location.hash === "#save-editor") {
+		activateTab("save-editor");
+	}
 	refreshStatus();
 	setInterval(function () { if (!document.hidden) refreshStatus(); }, 8000);
 })();
