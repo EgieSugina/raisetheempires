@@ -8,7 +8,7 @@ from datetime import datetime
 from flask import current_app, has_request_context, session
 
 import auth_engine
-from game_settings import initial_island
+from game_settings import initial_island, lookup_item_by_code
 from save_engine import db, get_saves, store_session
 
 BOT_PROFILES = [
@@ -77,11 +77,91 @@ def _format_unit(code):
     return f"{code},0,0,0,0,0,0"
 
 
+FULL_EXPANSIONS = {"data": [4294967295] * 23}
+
+ENDGAME_BUILDINGS = [
+    ("Barracks 02", "8", "36,42,0"),
+    ("Hangar 02", "8", "44,42,0"),
+    ("War Room", "8", "52,42,0"),
+    ("Army Research Lab", "8", "60,42,0"),
+    ("Mech Research Lab", "8", "68,42,0"),
+    ("Air Force Research Lab", "8", "36,50,0"),
+    ("Navy Research Lab", "8", "44,50,0"),
+    ("SurveillanceTower", "8", "52,50,0"),
+    ("Direct Relief Defense Tower", "8", "60,50,0"),
+    ("Direct Relief Defense Tower", "8", "68,50,0"),
+    ("energy08", "0", "74,42,0"),
+    ("energy08", "0", "74,46,0"),
+    ("energy08", "0", "74,50,0"),
+    ("energy08", "0", "74,54,0"),
+    ("Drydocks 01", "8", "28,82,0"),
+]
+
+ENDGAME_LAND_AIR = [
+    "LD_Aurax_Artillery", "LD_RAT_Infantry", "LD_Bombus_Tnk",
+    "LD14_Artillery_Scion", "SpecOps_Dragon_Infantry_mk_III",
+    "LD_Ozikol_Copt", "LD_Galaxy", "LD_Vector_Bomber",
+    "LD_Crimson_Copt", "SpecOps_Djinn_Fighter_mk_III",
+]
+
+ENDGAME_NAVY = [
+    "LD_Berserk_Battleship", "LD_Kal_Gunboat", "LD_Alligator_AC",
+    "Elite_Oton_Battleship_mk_IV", "LD_Kilowatt_BS",
+]
+
+
+def _build_endgame_objects(bot):
+    base = copy.deepcopy(initial_island["objects"])
+    occupied = set()
+    max_id = 10000
+    for o in base:
+        max_id = max(max_id, int(o.get("id", 0) or 0))
+        if o.get("position"):
+            parts = o["position"].split(",")
+            if len(parts) >= 2:
+                occupied.add((parts[0], parts[1]))
+
+    def add_obj(name, state, x, y):
+        nonlocal max_id
+        if (str(x), str(y)) in occupied:
+            return
+        max_id += 1
+        occupied.add((str(x), str(y)))
+        obj = {"id": max_id, "itemName": name, "position": f"{x},{y},0", "referenceItem": None}
+        if state is not None:
+            obj["state"] = state
+        base.append(obj)
+
+    for name, state, pos in ENDGAME_BUILDINGS:
+        x, y, _ = pos.split(",")
+        add_obj(name, state, x, y)
+
+    sig_names = [lookup_item_by_code(c)["-name"] for c in bot["units"]]
+    land_pool = sig_names + ENDGAME_LAND_AIR if bot["units"][0] not in ("UU37",) else ENDGAME_LAND_AIR
+    idx = 0
+    for x in range(34, 82, 4):
+        for y in range(56, 78, 4):
+            if idx >= 45:
+                break
+            add_obj(land_pool[idx % len(land_pool)], "0", x, y)
+            idx += 1
+
+    nidx = 0
+    for x in range(18, 42, 4):
+        for y in range(84, 96, 4):
+            if nidx >= 12:
+                break
+            add_obj(ENDGAME_NAVY[nidx % len(ENDGAME_NAVY)], "0", x, y)
+            nidx += 1
+
+    return base
+
+
 def _build_bot_save(bot):
-    objects = initial_island["objects"]
     roads = initial_island["roads"]
     return {
         "user_object": {
+            "bot_layout_v2": True,
             "userInfo": {
                 "worldName": bot["island_name"],
                 "titanName": "Titan",
@@ -93,7 +173,7 @@ def _build_bot_save(bot):
                     "energy": 100,
                     "energyMax": 100,
                     "playerResourceType": 0,
-                    "expansions": {"data": [0, 0, 0, 0, 805306368, 6291456, 49152, 0, 0, 0, 0]},
+                    "expansions": copy.deepcopy(FULL_EXPANSIONS),
                     "socialXpGood": 0,
                     "socialLevelGood": 1,
                     "socialXpBad": 500,
@@ -101,11 +181,12 @@ def _build_bot_save(bot):
                     "inventory": {"items": {}},
                 },
                 "world": {
-                    "objects": copy.deepcopy(objects),
+                    "objects": _build_endgame_objects(bot),
                     "roadData": copy.deepcopy(roads),
                     "resources": {
-                        "coins": 50000, "oil": 5000, "wood": 5000,
-                        "aluminum": 1000, "copper": 0, "gold": 0, "iron": 0, "uranium": 0,
+                        "coins": 9999999, "oil": 999999, "wood": 999999,
+                        "aluminum": 999999, "copper": 999999, "gold": 999999,
+                        "iron": 999999, "uranium": 999999,
                     },
                     "research": {},
                     "questProgress": {},
@@ -129,19 +210,21 @@ def _build_bot_save(bot):
 
 
 def _repair_bot_save(save, bot):
-    ui = save["user_object"]["userInfo"]
+    uo = save["user_object"]
+    ui = uo["userInfo"]
     changed = False
-    if "titanName" not in ui:
+    if not uo.get("bot_layout_v2"):
         ui["titanName"] = "Titan"
-        changed = True
-    if "expansions" not in ui["player"]:
-        ui["player"]["expansions"] = {"data": [0, 0, 0, 0, 805306368, 6291456, 49152, 0, 0, 0, 0]}
-        changed = True
-    if "roadData" not in ui["world"]:
-        ui["world"]["roadData"] = ui["world"].pop("roads", copy.deepcopy(initial_island["roads"]))
-        changed = True
-    if "visitorHelpRequests" not in save["user_object"]:
-        save["user_object"]["visitorHelpRequests"] = {}
+        ui["player"]["expansions"] = copy.deepcopy(FULL_EXPANSIONS)
+        ui["world"]["objects"] = _build_endgame_objects(bot)
+        ui["world"]["roadData"] = copy.deepcopy(initial_island["roads"])
+        ui["world"]["resources"] = {
+            "coins": 9999999, "oil": 999999, "wood": 999999,
+            "aluminum": 999999, "copper": 999999, "gold": 999999,
+            "iron": 999999, "uranium": 999999,
+        }
+        uo["visitorHelpRequests"] = uo.get("visitorHelpRequests") or {}
+        uo["bot_layout_v2"] = True
         changed = True
     return changed
 
