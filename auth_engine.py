@@ -202,6 +202,19 @@ class ServerControl(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
 
 
+class SaveBackup(db.Model):
+    """Out-of-session save backup snapshots so session blobs stay small."""
+
+    __tablename__ = "save_backups"
+
+    id = db.Column(db.Integer, primary_key=True)
+    session_id = db.Column(db.String(255), nullable=False, index=True)
+    created_at = db.Column(db.Float, nullable=False, default=lambda: datetime.now().timestamp())
+    message = db.Column(db.String(255), default="", nullable=False)
+    save_version = db.Column(db.String(64), default="", nullable=False)
+    data = db.Column(db.LargeBinary, nullable=False)
+
+
 def get_server_control():
     row = db.session.get(ServerControl, 1)
     if row is None:

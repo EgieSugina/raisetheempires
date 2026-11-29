@@ -32,8 +32,13 @@ from save_engine import (
     count_sessions,
     db,
     decode_save,
+    extract_backup_snapshot,
     get_dict,
+    get_save_backup,
     get_save_by_session_id,
+    insert_save_backup,
+    list_save_backups,
+    migrate_save_backup_chain,
     save_database_uri,
     store_session,
     validate_save,
@@ -41,10 +46,6 @@ from save_engine import (
 from save_migration import release_date, version
 
 
-_BACKUP_KEYS = (
-    "user_object", "quests", "battle", "fleets", "population",
-    "saved", "saved_on", "save_version", "original_save_version", "backup",
-)
 _FULL_EXPANSION_WORDS = [0xFFFFFFFF] * 16
 
 
@@ -77,20 +78,18 @@ def _json_response(payload, status=200):
 
 
 def _backup_save(save, message):
-    ts = datetime.now().timestamp()
-    snapshot = copy.deepcopy({k: save[k] for k in _BACKUP_KEYS if k in save})
-    snapshot["replaced_on"] = ts
-    snapshot["message"] = message
-    save["backup"] = snapshot
-    save["saved_on"] = ts
+    save["saved_on"] = datetime.now().timestamp()
+    save.pop("backup", None)
+    sid = save.get("session_id")
+    if sid:
+        insert_save_backup(sid, extract_backup_snapshot(save), message=message)
 
 
-def _format_backup_label(backup):
-    s_on = datetime.fromtimestamp(backup.get("saved_on") or 0).strftime("%d %b %Y %H:%M:%S")
-    r_on = datetime.fromtimestamp(backup.get("replaced_on") or 0).strftime("%d %b %Y %H:%M:%S")
-    ver = backup.get("save_version", "UNKNOWN")
-    msg = backup.get("message") or ""
-    return f"{s_on} - {r_on} @{ver} {msg}".strip()
+def _format_backup_row_label(row):
+    ts = datetime.fromtimestamp(row.created_at or 0).strftime("%d %b %Y %H:%M:%S")
+    ver = row.save_version or "UNKNOWN"
+    msg = row.message or ""
+    return f"{ts} @{ver} {msg}".strip()
 
 
 def _enriched_inventory(player):
@@ -314,13 +313,13 @@ def create_admin_app():
         world = ui.get("world") or {}
         res = world.get("resources") or {}
 
-        backups = []
-        cur = save.get("backup")
-        idx = 0
-        while isinstance(cur, dict) and idx < 20:
-            backups.append({"index": idx, "label": _format_backup_label(cur)})
-            cur = cur.get("backup")
-            idx += 1
+        sid = save.get("session_id")
+        if migrate_save_backup_chain(save, sid):
+            store_session(save)
+        backups = [
+            {"index": i, "id": b.id, "label": _format_backup_row_label(b)}
+            for i, b in enumerate(list_save_backups(sid))
+        ]
 
         exp_data = ((player.get("expansions") or {}).get("data")) or []
         exp_bits = sum(int(w).bit_count() for w in exp_data if isinstance(w, int))
@@ -407,21 +406,23 @@ def create_admin_app():
         acc, save, err = _resolve_target_save(data.get("account_id"))
         if err:
             return err
-        idx = max(0, int(data.get("index") or 0))
-        target = save.get("backup")
-        for _ in range(idx):
-            if not isinstance(target, dict):
-                break
-            target = target.get("backup")
-        if not isinstance(target, dict) or "user_object" not in target:
-            return _json_response({"error": "Backup index not found"}, 404)
+        sid = save.get("session_id")
+        backup_id = data.get("backup_id")
+        if backup_id is None:
+            idx = max(0, int(data.get("index") or 0))
+            rows = list_save_backups(sid)
+            if idx >= len(rows):
+                return _json_response({"error": "Backup index not found"}, 404)
+            backup_id = rows[idx].id
+        restored = get_save_backup(sid, backup_id)
+        if not isinstance(restored, dict) or "user_object" not in restored:
+            return _json_response({"error": "Backup not found"}, 404)
 
-        restored = copy.deepcopy(target)
-        label = _format_backup_label(restored)
-        _backup_save(save, f"Revert to backup \"{label}\"")
+        _backup_save(save, f"Revert to backup #{backup_id}")
         for k in ("user_object", "quests", "battle", "fleets", "population", "save_version", "original_save_version"):
             if k in restored:
                 save[k] = restored[k]
+        save.pop("backup", None)
         save["saved"] = str(save.get("saved", "")) + "restore"
         store_session(save)
         return _json_response({"ok": True})

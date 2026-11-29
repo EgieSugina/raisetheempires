@@ -390,3 +390,75 @@ def test_ally_consumable_healing_all_prng_sync(monkeypatch):
         battle_engine.assign_consumable_response({"code": "A0A", "name": "900005", "fleet": "fleet19_1001", "map": "C005"})
         assert (world["randSeedW"], world["randSeedZ"]) != (353460126, 267007066)
         assert mod.session["battle"][0] == [823, 850]
+
+
+def test_out_of_session_save_backups_and_migration(tmp_path):
+    """Backups live in save_backups table, migrate from legacy nested blobs, and restore cleanly."""
+    db_file = tmp_path / "backup_test.db"
+    os.environ["DATABASE_URL"] = f"sqlite:///{db_file}"
+
+    import admin_server
+    admin_app = admin_server.app
+    admin_app.config["TESTING"] = True
+
+    with admin_app.app_context():
+        save_engine.db.create_all()
+        auth_engine.ensure_account_columns()
+        adm = auth_engine.Account(username="bkadmin", island_name="BKIsle", role="admin", session_id="session:bk1")
+        adm.set_password("secret123")
+        save_engine.db.session.add(adm)
+        save_engine.db.session.commit()
+
+        legacy_save = {
+            "account_id": adm.id,
+            "user_object": {
+                "userInfo": {
+                    "worldName": "BKIsle",
+                    "player": {"uid": 42, "level": 10, "xp": 1000, "cash": 500, "playerResourceType": 3, "socialXpGood": 0, "socialLevelGood": 1, "socialXpBad": 0, "socialLevelBad": 1, "inventory": {"items": {}}},
+                    "world": {"resources": {"coins": 2000}, "objects": []},
+                }
+            },
+            "quests": [],
+            "backup": {
+                "user_object": {
+                    "userInfo": {
+                        "worldName": "BKIsle",
+                        "player": {"uid": 42, "level": 5, "xp": 250, "cash": 100, "playerResourceType": 3, "socialXpGood": 0, "socialLevelGood": 1, "socialXpBad": 0, "socialLevelBad": 1, "inventory": {"items": {}}},
+                        "world": {"resources": {"coins": 500}, "objects": []},
+                    }
+                },
+                "quests": [],
+                "message": "before lv10",
+            },
+        }
+        sess_model = admin_app.session_interface.sql_session_model
+        save_engine.db.session.add(
+            sess_model(session_id="session:bk1", data=session_codec.encode_session_dict(None, legacy_save), expiry=datetime(2099, 1, 1))
+        )
+        save_engine.db.session.commit()
+
+        migrated = save_engine.migrate_all_session_backups(sess_model)
+        assert migrated == 1
+        slim = save_engine.get_save_by_session_id("session:bk1")
+        assert "backup" not in slim
+        rows = save_engine.list_save_backups("session:bk1")
+        assert len(rows) == 1
+        assert rows[0].message == "before lv10"
+
+    client = admin_app.test_client()
+    client.set_cookie("session", "bk1")
+    ins = json.loads(client.get("/admin/save/inspect.json").data)
+    assert len(ins["backups"]) == 1
+
+    # Patch cash -> creates another SaveBackup, then restore the legacy level-5 backup
+    assert client.post("/admin/save/patch", json={"cash": 9999}).status_code == 200
+    ins2 = json.loads(client.get("/admin/save/inspect.json").data)
+    assert len(ins2["backups"]) == 2
+    legacy_bk_id = ins["backups"][0]["id"]
+    assert client.post("/admin/save/restore", json={"backup_id": legacy_bk_id}).status_code == 200
+
+    with admin_app.app_context():
+        restored = save_engine.get_save_by_session_id("session:bk1")
+        assert "backup" not in restored
+        assert restored["user_object"]["userInfo"]["player"]["level"] == 5
+        assert restored["user_object"]["userInfo"]["player"]["cash"] == 100

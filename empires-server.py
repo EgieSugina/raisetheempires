@@ -31,10 +31,10 @@ if os.name == 'nt':
 from save_engine import db, save_database_uri, configure_database_engine, has_any_saves, count_sessions, \
     log_path, lookup_objects_save_by_position, get_all_sessions, \
     store_session, validate_save, InvalidSaveException, set_crash_log, my_games_path, install_path, base_path, \
-    get_dict, get_saves, get_save_by_session_id
+    get_dict, get_saves, get_save_by_session_id, migrate_save_backup_chain, migrate_all_session_backups
 from save_migration import migrate, is_0_08a_preview, version, release_date
 from builtins import print
-from time import sleep
+from time import perf_counter, sleep
 from datetime import timedelta
 
 from flask import Flask, render_template, send_from_directory, request, Response, make_response, redirect
@@ -1032,6 +1032,7 @@ GAME_SWF = "ZGame.109338_tracer2.swf"  # regular one
 # GAME_SWF = "ZGame.109338_tracer2a.swf"  # with extra debug logging
 
 _patched_swf_cache = {}
+VERBOSE_GATEWAY_LOG = os.environ.get("VERBOSE_GATEWAY_LOG", "") not in ("", "0", "false", "False")
 
 
 @app.route("/files/empire-s.assets.zgncdn.com/assets/109338/ZGame.109338.swf")
@@ -1397,6 +1398,7 @@ def amf_batch(batch):
 @app.route('/files/empire-s.assets.zgncdn.com/assets/109338/127.0.0.1flashservices/gateway.php', methods=['POST'])
 @app.route('/flashservices/gateway.php', methods=['POST'])
 def post_gateway():
+    t0 = perf_counter()
     acc = _current_account()
     if acc is not None and acc.is_suspended:
         resp_msg = remoting.decode(request.data)
@@ -1412,13 +1414,11 @@ def post_gateway():
         })
         return Response(remoting.encode(emsg).getvalue(), mimetype='application/x-amf')
 
-    print("Gateway:")
-    print(repr(request))
-    # print("Data:")
-    # print(request.data)
     resp_msg = remoting.decode(request.data)
-    # print(resp_msg.headers)
-    print(resp_msg.bodies)
+    if VERBOSE_GATEWAY_LOG:
+        print("Gateway:")
+        print(repr(request))
+        print(resp_msg.bodies)
     # print(resp_msg.bodies[0])
 
     resps = []
@@ -1860,8 +1860,12 @@ def post_gateway():
     # print(ev.bodies)
 
     ret_body = remoting.encode(ev, strict=True, logger=True).getvalue()  # .read()
-    # print(ret_body)
-    return Response(ret_body, mimetype='application/x-amf')
+    elapsed_ms = (perf_counter() - t0) * 1000.0
+    if elapsed_ms > 500:
+        print(f"Slow gateway call ({elapsed_ms:.1f}ms, {len(resps)} ops)")
+    resp = Response(ret_body, mimetype='application/x-amf')
+    resp.headers["X-Response-Time"] = f"{elapsed_ms:.1f}ms"
+    return resp
 
     # return ('', 204)
 
@@ -2330,6 +2334,11 @@ def user_response():
     if session.get('save_version') != version or is_0_08a_preview(version):
         print("Trying migration")
         migrate(meta, session.get('save_version'), version)
+
+    sid = f"session:{session.sid}" if getattr(session, "sid", None) else session.get("session_id")
+    if migrate_save_backup_chain(session, sid):
+        session.modified = True
+        print("Migrated legacy nested backups out of session blob")
 
     sleep(0.05)  # bugfix required delay for loading entire screen
 
@@ -3695,15 +3704,14 @@ session_codec.patch_msgspec_serializer()
 
 
 
-if __name__ == '__main__':
-    if 'WERKZEUG_RUN_MAIN' not in os.environ and settings.open_browser:
-        if os.path.exists(os.path.join("chromium", "chrome.exe")):
-            threading.Timer(1.25, lambda: os.system(os.path.join("chromium", "chrome.exe") + " --user-data-dir=\"" + os.path.join(my_games_path(), "chromium-profile") + "\"" + " --allow-outdated-plugins " + ("--app=" if settings.app_mode else "") + "http://" + settings.http_host + ":" + str(settings.port) + "/" + settings.http_path)).start()
-        elif os.path.exists(os.path.join("chromium", "chrome")):
-            threading.Timer(1.25, lambda: os.system(os.path.join("chromium", "chrome") + " --user-data-dir=\"" + os.path.join(my_games_path(), "chromium-profile") + "\"" + " --–allow-outdated-plugins " + ("--app=" if settings.app_mode else "") + "http://" + settings.http_host + ":" + str(settings.port) + "/" + settings.http_path)).start()
-        else:
-            threading.Timer(1.25, lambda: webbrowser.open("http://" + settings.http_host + ":" + str(settings.port) + "/" + settings.http_path)).start()
-    # init_db(app, db)
+_APP_INITIALIZED = False
+
+
+def init_app(install_signals=True):
+    """Initialize Flask extensions, DB tables, session wrapper, and one-time migrations idempotently."""
+    global _APP_INITIALIZED
+    if _APP_INITIALIZED:
+        return app
     set_crash_log(settings.crash_log)
     if settings.compression:
         compress.init_app(app)
@@ -3712,21 +3720,38 @@ if __name__ == '__main__':
     sess.init_app(app)
     with app.app_context():
         configure_database_engine(db.engine)
-        db.create_all()  # accounts table; flask-session makes its own
+        db.create_all()
         auth_engine.ensure_account_columns()
     app.session_interface = AssetSkippingSessionInterface(app.session_interface)
     with app.app_context():
-        bot_engine.ensure_bot_accounts()
-    # session.app.session_interface.db.create_all()
-    # app.session_interface.db.create_all()
-    # db.create_all()
+        try:
+            bot_engine.ensure_bot_accounts()
+        except Exception as exc:
+            db.session.rollback()
+            print("Warning: ensure_bot_accounts deferred:", exc)
+        try:
+            migrated = migrate_all_session_backups()
+            if migrated:
+                print(f"Migrated legacy backups out of {migrated} session(s)")
+        except Exception as exc:
+            db.session.rollback()
+            print("Warning: migrate_all_session_backups deferred:", exc)
+    if install_signals:
+        import signal
+        signal.signal(signal.SIGINT, _handle_shutdown_signal)
+        signal.signal(signal.SIGTERM, _handle_shutdown_signal)
+    _APP_INITIALIZED = True
+    return app
 
-    import signal
-    signal.signal(signal.SIGINT, _handle_shutdown_signal)
-    signal.signal(signal.SIGTERM, _handle_shutdown_signal)
 
+if __name__ == '__main__':
+    if 'WERKZEUG_RUN_MAIN' not in os.environ and settings.open_browser:
+        if os.path.exists(os.path.join("chromium", "chrome.exe")):
+            threading.Timer(1.25, lambda: os.system(os.path.join("chromium", "chrome.exe") + " --user-data-dir=\"" + os.path.join(my_games_path(), "chromium-profile") + "\"" + " --allow-outdated-plugins " + ("--app=" if settings.app_mode else "") + "http://" + settings.http_host + ":" + str(settings.port) + "/" + settings.http_path)).start()
+        elif os.path.exists(os.path.join("chromium", "chrome")):
+            threading.Timer(1.25, lambda: os.system(os.path.join("chromium", "chrome") + " --user-data-dir=\"" + os.path.join(my_games_path(), "chromium-profile") + "\"" + " --–allow-outdated-plugins " + ("--app=" if settings.app_mode else "") + "http://" + settings.http_host + ":" + str(settings.port) + "/" + settings.http_path)).start()
+        else:
+            threading.Timer(1.25, lambda: webbrowser.open("http://" + settings.http_host + ":" + str(settings.port) + "/" + settings.http_path)).start()
+
+    init_app(install_signals=True)
     socketio.run(app, host=settings.host, port=settings.port, debug=settings.debug, allow_unsafe_werkzeug=True)
-    # app.run(host='127.0.0.1', port=5005, debug=True)
-    # logging.getLogger('socketio').setLevel(logging.ERROR)
-    # logging.getLogger('engineio').setLevel(logging.ERROR)
-    # logging.getLogger('geventwebsocket.handler').setLevel(logging.ERROR)

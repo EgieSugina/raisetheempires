@@ -652,7 +652,9 @@
 			location.reload();
 		});
 
-		var savedFps = parseInt(localStorage.getItem("rte_fps") || "30", 10);
+		var rawFps = localStorage.getItem("rte_fps");
+		var defaultFps = (navigator.deviceMemory && navigator.deviceMemory <= 4) ? 24 : 30;
+		var savedFps = parseInt(rawFps || String(defaultFps), 10);
 		var fpsOrder = [20, 24, 30, 60, 120];
 		if (fpsOrder.indexOf(savedFps) === -1) savedFps = 30;
 		var fpsLbl = document.getElementById("fps-lbl");
@@ -1042,13 +1044,21 @@
 				snoozeUntil = Date.now() + 300000;
 				pill.classList.remove("show");
 			});
+			var sessionStartMs = Date.now();
+			var hasPerfMem = Boolean(performance.memory && performance.memory.usedJSHeapSize);
 			// Sample FPS briefly once every 15s instead of running a continuous rAF loop.
 			setInterval(function () {
 				if (document.hidden || !window.__loadingDone || Date.now() < snoozeUntil) return;
 				var heapMb = (performance.memory && performance.memory.usedJSHeapSize)
 					? Math.round(performance.memory.usedJSHeapSize / 1048576) : 0;
-				if (heapMb > 1100) {
+				if (heapMb > 700) {
 					txt.textContent = "Memori tinggi (" + heapMb + " MB) — Refresh Cepat?";
+					pill.classList.add("show");
+					return;
+				}
+				if (!hasPerfMem && (Date.now() - sessionStartMs) >= 4500000) {
+					var mins = Math.round((Date.now() - sessionStartMs) / 60000);
+					txt.textContent = "Sesi panjang (" + mins + "m) — Refresh Cepat?";
 					pill.classList.add("show");
 					return;
 				}

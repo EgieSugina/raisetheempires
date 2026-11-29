@@ -43,14 +43,141 @@ def lookup_objects_save_by_position(save, x, y, r):
             y <= int(e["position"].split(",")[1]) <= (y + r)]
 
 
+MAX_BACKUP_DEPTH = 2
+MAX_SAVED_BACKUPS = 5
+_BACKUP_SNAPSHOT_KEYS = (
+    "user_object", "quests", "battle", "fleets", "population",
+    "saved", "saved_on", "save_version", "original_save_version",
+)
+
+
+def trim_backup_chain(save, max_depth=MAX_BACKUP_DEPTH):
+    """Cut the nested save["backup"]["backup"]... chain after max_depth levels."""
+    cur, depth = save, 0
+    while isinstance(cur, dict) and isinstance(cur.get("backup"), dict):
+        depth += 1
+        if depth >= max_depth:
+            if "backup" in cur["backup"]:
+                del cur["backup"]["backup"]
+                return True
+            return False
+        cur = cur["backup"]
+    return False
+
+
+def extract_backup_snapshot(save_like):
+    """Copy only save-state keys (never nested backup chains) for external backup storage."""
+    return copy.deepcopy({k: save_like[k] for k in _BACKUP_SNAPSHOT_KEYS if k in save_like})
+
+
+def insert_save_backup(session_id, snapshot_dict, message="", max_keep=MAX_SAVED_BACKUPS):
+    """Persist a save backup row in save_backups and prune older entries beyond max_keep."""
+    if not session_id or not snapshot_dict or "user_object" not in snapshot_dict:
+        return None
+    from auth_engine import SaveBackup
+
+    ts = datetime.now().timestamp()
+    snap = dict(snapshot_dict)
+    snap["replaced_on"] = ts
+    snap["message"] = str(message or "")[:255]
+    raw = session_codec.encode_session_dict(None, snap)
+    row = SaveBackup(
+        session_id=session_id,
+        created_at=ts,
+        message=snap["message"],
+        save_version=str(snap.get("save_version") or "")[:64],
+        data=raw,
+    )
+    db.session.add(row)
+    db.session.flush()
+    stale = (
+        SaveBackup.query.filter_by(session_id=session_id)
+        .order_by(SaveBackup.id.desc())
+        .offset(max_keep)
+        .all()
+    )
+    for old in stale:
+        db.session.delete(old)
+    db.session.commit()
+    return row
+
+
+def list_save_backups(session_id, limit=20):
+    if not session_id:
+        return []
+    from auth_engine import SaveBackup
+    return (
+        SaveBackup.query.filter_by(session_id=session_id)
+        .order_by(SaveBackup.id.desc())
+        .limit(limit)
+        .all()
+    )
+
+
+def get_save_backup(session_id, backup_id):
+    if not session_id:
+        return None
+    from auth_engine import SaveBackup
+    row = SaveBackup.query.filter_by(id=int(backup_id), session_id=session_id).first()
+    if row is None:
+        return None
+    return session_codec.decode_session_bytes(None, row.data)
+
+
+def migrate_save_backup_chain(save_dict, session_id):
+    """Move any legacy nested save['backup'] chain into save_backups and strip it from the dict."""
+    if not isinstance(save_dict, dict) or not isinstance(save_dict.get("backup"), dict):
+        return False
+    chain = []
+    cur = save_dict.get("backup")
+    while isinstance(cur, dict) and len(chain) < 10:
+        chain.append(cur)
+        cur = cur.get("backup")
+    if session_id:
+        for snap in reversed(chain):
+            if "user_object" in snap:
+                insert_save_backup(
+                    session_id,
+                    extract_backup_snapshot(snap),
+                    message=snap.get("message") or "migrated legacy backup",
+                )
+    save_dict.pop("backup", None)
+    return True
+
+
+def migrate_all_session_backups(sess_model=None):
+    """One-time startup migration: move nested backup chains out of sessions into save_backups."""
+    if sess_model is None:
+        sess_model = current_app.session_interface.sql_session_model
+    migrated = 0
+    for rec in sess_model.query.all():
+        raw = want_bytes(rec.data)
+        if b"backup" not in raw:
+            continue
+        save = decode_save(raw)
+        if save is None or not isinstance(save.get("backup"), dict):
+            continue
+        if migrate_save_backup_chain(save, rec.session_id):
+            rec.data = session_codec.encode_session_dict(None, save)
+            migrated += 1
+    if migrated:
+        db.session.commit()
+    return migrated
+
+
 def create_backup(message):
     timestamp = datetime.now().timestamp()
-    session["backup"] = copy.deepcopy({k: v for k, v in session.items() if
-                         k in ['user_object', 'quests', 'battle', 'fleets', 'population', 'saved', 'saved_on',
-                               'save_version', 'original_save_version', 'backup']})  # nested backups
-    session['saved_on'] = timestamp
-    session["backup"]['replaced_on'] = timestamp
-    session["backup"]['message'] = message
+    session["saved_on"] = timestamp
+    session.pop("backup", None)
+    sid = f"session:{session.sid}" if getattr(session, "sid", None) else session.get("session_id")
+    if not sid:
+        return
+    try:
+        if current_app and "sqlalchemy" in current_app.extensions:
+            insert_save_backup(sid, extract_backup_snapshot(session), message=message)
+    except Exception as exc:
+        db.session.rollback()
+        print("Warning: failed to store SaveBackup:", exc)
 
 DEFAULT_POSTGRES_URL = "postgresql+psycopg://empires:empires_local_dev@127.0.0.1:5435/raisetheempires"
 

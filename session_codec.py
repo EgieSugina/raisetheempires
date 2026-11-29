@@ -6,6 +6,14 @@ from flask_session.base import MsgSpecSerializer
 
 _BATTLE_CONTEXT_CLS = None
 _PATCHED = False
+_BATTLE_MARKER = b"BattleContext"
+
+
+def _has_battle_marker(data):
+    try:
+        return _BATTLE_MARKER in bytes(data)
+    except Exception:
+        return True  # unknown type: take the safe, full-walk path
 
 
 def _battle_context_cls():
@@ -58,7 +66,12 @@ def patch_msgspec_serializer():
 
         def _decode_wrapper(data):
             try:
-                return decode_objects(original_decode(data))
+                decoded = original_decode(data)
+                # Rebuilding the whole save tree in Python costs ~2x the msgpack
+                # decode itself; only do it when a BattleContext is actually inside.
+                if not _has_battle_marker(data):
+                    return decoded
+                return decode_objects(decoded)
             except Exception:
                 # Transparent fallback for any legacy pickle-encoded session row.
                 return decode_objects(pickle.loads(data))
@@ -84,6 +97,7 @@ def decode_session_bytes(sess_int, raw_bytes):
     if sess_int is not None and getattr(sess_int, "serializer", None) is not None:
         return sess_int.serializer.decode(raw_bytes)
     try:
-        return decode_objects(msgspec.msgpack.Decoder().decode(raw_bytes))
+        decoded = msgspec.msgpack.Decoder().decode(raw_bytes)
+        return decode_objects(decoded) if _has_battle_marker(raw_bytes) else decoded
     except Exception:
         return decode_objects(pickle.loads(raw_bytes))

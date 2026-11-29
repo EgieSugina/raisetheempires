@@ -1,4 +1,5 @@
 import json
+import os
 
 from flask_socketio import SocketIO
 
@@ -8,8 +9,15 @@ from quest_settings import quest_settings
 
 socketio = SocketIO()
 
+# The debug log stream (world/battle/other logs) is only consumed by the legacy
+# home pages. Serialising every request+response for it costs CPU on every
+# gateway call, so it is opt-in: set DEBUG_SOCKET_LOGS=1 to turn it back on.
+SOCKET_LOGS = os.environ.get("DEBUG_SOCKET_LOGS", "") not in ("", "0", "false", "False")
+
 
 def report_tutorial_step(step, response, new_pve, sequence, endpoint):
+    if not SOCKET_LOGS:
+        return
     quest_names = [r['name'] for r in response] if response else []
     quests = [r for r in quest_settings['quests']['quest'] if r['_name'] in quest_names]
     socketio.emit('tutorial_step', [step, response, new_pve, describe_step(step), quests, sequence, endpoint])
@@ -21,6 +29,8 @@ def describe_step(step):
 
 
 def report_world_log(operation, response, req, sequence, endpoint, response2, new_pve):
+    if not SOCKET_LOGS:
+        return
     quest_names = [r['name'] for r in response2] if response2 else []
     quests = [r for r in quest_settings['quests']['quest'] if r['_name'] in quest_names]
     req2 = json.loads(json.dumps(req, default=lambda o: '<not serializable>'))
@@ -29,11 +39,15 @@ def report_world_log(operation, response, req, sequence, endpoint, response2, ne
 
 
 def report_other_log(service, response, req, endpoint):
+    if not SOCKET_LOGS:
+        return
     req2 = json.loads(json.dumps(req, default=lambda o: '<not serializable>'))
     socketio.emit('other_log', [service, response, req2, req.sequence, endpoint])
 
 
 def report_battle_log(friendly_strengths, baddie_strengths, player_turn, player_unit_id, enemy_unit_id, active_consumables):
+    if not SOCKET_LOGS:
+        return
     friendly_strengths_ = [str(s) for s in friendly_strengths]
     baddie_strengths_ = [str(s) for s in baddie_strengths]
     if player_unit_id is not None:

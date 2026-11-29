@@ -15,4 +15,4 @@ ENV ALLOW_MULTI_INSTANCE=1 \
 
 EXPOSE 5005
 
-CMD ["python", "empires-server.py", "--no-popup", "--host", "0.0.0.0", "--port", "5005", "--no-crash-log"]
+CMD ["gunicorn", "-k", "gevent", "-w", "1", "--worker-connections", "200", "-b", "0.0.0.0:5005", "--timeout", "120", "wsgi:app"]
