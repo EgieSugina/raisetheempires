@@ -3,7 +3,9 @@
 from functools import lru_cache
 from io import BytesIO
 import os
+import re
 import struct
+import threading
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -37,7 +39,8 @@ _LOC_CACHE = None
 _CATALOG_CACHE = None
 _UNIT_CLASSES_BY_NAME = None
 _RESEARCH_TEMPLATES = None
-_SWF_INDEX_CACHE = {}
+_SWF_LOCK = threading.Lock()
+_SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def _asset_root():
@@ -160,56 +163,63 @@ def _candidate_icon_urls(item):
     return urls
 
 
-def _parse_swf_index(swf_path):
-    """Index bitmap character IDs and SymbolClass names inside a SWF file."""
-    cached = _SWF_INDEX_CACHE.get(swf_path)
-    if cached is not None:
-        return cached
-    with open(swf_path, "rb") as fh:
-        raw = fh.read()
-    sig = raw[:3]
-    if sig == b"CWS":
-        body = zlib.decompress(raw[8:])
-    elif sig == b"FWS":
-        body = raw[8:]
-    else:
-        return {}, {}, None
-    nbits = body[0] >> 3
-    pos = (5 + 4 * nbits + 7) // 8 + 4
-    bitmaps = {}
-    symbols = {}
-    jpeg_tables = None
-    while pos + 2 <= len(body):
-        tc = struct.unpack_from("<H", body, pos)[0]
-        tag_type = tc >> 6
-        length = tc & 0x3F
-        pos += 2
-        if length == 0x3F:
-            length = struct.unpack_from("<I", body, pos)[0]
-            pos += 4
-        payload = body[pos : pos + length]
-        pos += length
-        if tag_type == 8:
-            jpeg_tables = payload
-        elif tag_type in (6, 20, 21, 35, 36, 90):
-            cid = struct.unpack_from("<H", payload, 0)[0]
-            bitmaps[cid] = (tag_type, payload)
-        elif tag_type == 76:
-            cnt = struct.unpack_from("<H", payload, 0)[0]
-            p = 2
-            for _ in range(cnt):
-                cid = struct.unpack_from("<H", payload, p)[0]
-                p += 2
-                end = payload.index(0, p)
-                name = payload[p:end].decode("utf-8", "replace")
-                p = end + 1
-                symbols[name] = cid
-                symbols[name.lower()] = cid
-        elif tag_type == 0:
-            break
-    entry = (bitmaps, symbols, jpeg_tables)
-    _SWF_INDEX_CACHE[swf_path] = entry
-    return entry
+def _extract_swf_symbol(swf_path, sym):
+    """Extract a single named bitmap symbol from a SWF without retaining the SWF in RAM."""
+    with _SWF_LOCK:
+        with open(swf_path, "rb") as fh:
+            raw = fh.read()
+        sig = raw[:3]
+        if sig == b"CWS":
+            body = zlib.decompress(raw[8:])
+        elif sig == b"FWS":
+            body = raw[8:]
+        else:
+            return None
+        del raw
+
+        nbits = body[0] >> 3
+        pos = (5 + 4 * nbits + 7) // 8 + 4
+        bitmap_spans = {}
+        symbols = {}
+        jpeg_tables = None
+        while pos + 2 <= len(body):
+            tc = struct.unpack_from("<H", body, pos)[0]
+            tag_type = tc >> 6
+            length = tc & 0x3F
+            pos += 2
+            if length == 0x3F:
+                length = struct.unpack_from("<I", body, pos)[0]
+                pos += 4
+            start = pos
+            pos += length
+            if tag_type == 8:
+                jpeg_tables = body[start:pos]
+            elif tag_type in (6, 20, 21, 35, 36, 90):
+                cid = struct.unpack_from("<H", body, start)[0]
+                bitmap_spans[cid] = (tag_type, start, pos)
+            elif tag_type == 76:
+                payload = body[start:pos]
+                cnt = struct.unpack_from("<H", payload, 0)[0]
+                p = 2
+                for _ in range(cnt):
+                    cid = struct.unpack_from("<H", payload, p)[0]
+                    p += 2
+                    end = payload.index(0, p)
+                    name = payload[p:end].decode("utf-8", "replace")
+                    p = end + 1
+                    symbols[name] = cid
+                    symbols[name.lower()] = cid
+            elif tag_type == 0:
+                break
+
+        cid = symbols.get(sym) or symbols.get(sym.lower())
+        if cid is None or cid not in bitmap_spans:
+            return None
+        tag_type, start, end = bitmap_spans[cid]
+        try:
+            return _decode_swf_bitmap(tag_type, body[start:end], jpeg_tables)
+        except Exception:
+            return None
 
 
 def _clean_jpeg_bytes(data):
@@ -320,15 +330,7 @@ def _extract_png_for_url(asset_url):
         swf_path = os.path.join(base, swf_rel + ".swf")
         if not os.path.isfile(swf_path):
             return None
-        bitmaps, symbols, jpeg_tables = _parse_swf_index(swf_path)
-        cid = symbols.get(sym) or symbols.get(sym.lower())
-        if cid is None or cid not in bitmaps:
-            return None
-        tag_type, payload = bitmaps[cid]
-        try:
-            return _decode_swf_bitmap(tag_type, payload, jpeg_tables)
-        except Exception:
-            return None
+        return _extract_swf_symbol(swf_path, sym)
 
     direct_path = os.path.join(base, rel)
     if os.path.isfile(direct_path):
@@ -337,9 +339,20 @@ def _extract_png_for_url(asset_url):
     return None
 
 
-@lru_cache(maxsize=1024)
+def _icon_cache_path(kind, key):
+    safe_kind = _SAFE_KEY_RE.sub("_", str(kind))
+    safe_key = _SAFE_KEY_RE.sub("_", str(key))
+    return os.path.join(install_path(), "cache", "icons", safe_kind, f"{safe_key}.png")
+
+
+@lru_cache(maxsize=256)
 def get_icon_png(kind, key):
     """Return cached PNG bytes for an item, unit class, or resource icon."""
+    disk_path = _icon_cache_path(kind, key)
+    if os.path.isfile(disk_path):
+        with open(disk_path, "rb") as fh:
+            return fh.read()
+
     candidates = []
     if kind == "item":
         item = _ITEMS_BY_CODE.get(key)
@@ -357,6 +370,14 @@ def get_icon_png(kind, key):
     for url in candidates:
         png = _extract_png_for_url(url)
         if png:
+            try:
+                os.makedirs(os.path.dirname(disk_path), exist_ok=True)
+                tmp_path = f"{disk_path}.{threading.get_ident()}.tmp"
+                with open(tmp_path, "wb") as fh:
+                    fh.write(png)
+                os.replace(tmp_path, disk_path)
+            except OSError:
+                pass
             return png
     return b""
 

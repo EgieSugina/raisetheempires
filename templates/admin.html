@@ -583,6 +583,7 @@
 		img.className = cls || "game-icon";
 		img.alt = alt || key;
 		img.loading = "lazy";
+		img.onerror = function () { this.style.opacity = "0.35"; };
 		return img;
 	}
 
@@ -770,7 +771,7 @@
 		box.innerHTML = "";
 		var hits = [];
 		var list = state.catalog.items;
-		for (var i = 0; i < list.length && hits.length < 40; i++) {
+		for (var i = 0; i < list.length && hits.length < 24; i++) {
 			var it = list[i];
 			if (!matchesCategory(it, cat)) continue;
 			if (!q || it.code.toLowerCase().indexOf(q) !== -1 || it.name.toLowerCase().indexOf(q) !== -1) {

@@ -203,7 +203,7 @@ spec:
               memory: 256Mi
             limits:
               cpu: "2"
-              memory: 512Mi
+              memory: 8Gi
           readinessProbe:
             httpGet:
               path: /healthz
