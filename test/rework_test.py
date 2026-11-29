@@ -481,3 +481,72 @@ def test_progress_upgrades_handles_items_without_unit_class():
         changed = quest_engine.progress_upgrades({"_unitClass": "antitank"}, "5", extra, 0)
         assert changed is True
         assert extra["total"] == 2
+
+
+def test_collect_objects_to_inventory(tmp_path):
+    """Admin can collect placed troops, buildings, or all storable objects into inventory safely."""
+    db_file = tmp_path / "collect_test.db"
+    os.environ["DATABASE_URL"] = f"sqlite:///{db_file}"
+
+    import admin_server
+    admin_app = admin_server.app
+    admin_app.config["TESTING"] = True
+
+    town_hall_name = game_settings.lookup_item_by_code("C01")["-name"]
+    house_name = game_settings.lookup_item_by_code("R01")["-name"]
+    troop_name = game_settings.lookup_item_by_code("U01")["-name"]
+
+    with admin_app.app_context():
+        save_engine.db.create_all()
+        auth_engine.ensure_account_columns()
+        adm = auth_engine.Account(username="coladm", island_name="ColIsle", role="admin", session_id="session:col1")
+        adm.set_password("secret123")
+        save_engine.db.session.add(adm)
+        save_engine.db.session.commit()
+
+        save = {
+            "account_id": adm.id,
+            "user_object": {
+                "userInfo": {
+                    "worldName": "ColIsle",
+                    "player": {"uid": 99, "level": 10, "xp": 1000, "cash": 500, "playerResourceType": 3, "socialXpGood": 0, "socialLevelGood": 1, "socialXpBad": 0, "socialLevelBad": 1, "inventory": {"items": {}}},
+                    "world": {
+                        "resources": {"coins": 2000},
+                        "objects": [
+                            {"id": 1, "itemName": town_hall_name},
+                            {"id": 2, "itemName": house_name},
+                            {"id": 3, "itemName": troop_name},
+                            {"id": 4, "itemName": troop_name},
+                        ],
+                    },
+                }
+            },
+            "quests": [],
+        }
+        sess_model = admin_app.session_interface.sql_session_model
+        save_engine.db.session.add(
+            sess_model(session_id="session:col1", data=session_codec.encode_session_dict(None, save), expiry=datetime(2099, 1, 1))
+        )
+        save_engine.db.session.commit()
+
+    client = admin_app.test_client()
+    client.set_cookie("session", "col1")
+
+    # Collect troops only
+    r1 = json.loads(client.post("/admin/save/collect-to-inventory", json={"scope": "troops"}).data)
+    assert r1["ok"] is True
+    assert r1["collected_count"] == 2
+    assert r1["remaining_objects"] == 2  # Town Hall + House remain
+
+    # Collect buildings (Town Hall C01 remains)
+    r2 = json.loads(client.post("/admin/save/collect-to-inventory", json={"scope": "buildings"}).data)
+    assert r2["ok"] is True
+    assert r2["collected_count"] == 1
+    assert r2["remaining_objects"] == 1  # Town Hall C01 stays
+
+    with admin_app.app_context():
+        final_save = save_engine.get_save_by_session_id("session:col1")
+        inv = final_save["user_object"]["userInfo"]["player"]["inventory"]["items"]
+        assert inv["U01"] == 2
+        assert inv["R01"] == 1
+        assert "C01" not in inv

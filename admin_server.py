@@ -540,6 +540,62 @@ def create_admin_app():
         store_session(save)
         return _json_response({"ok": True, "inventory": _enriched_inventory(player)})
 
+    @admin_app.route("/admin/save/collect-to-inventory", methods=["POST"])
+    def admin_save_collect_to_inventory():
+        import game_settings
+
+        data = request.get_json(silent=True) or {}
+        acc, save, err = _resolve_target_save(data.get("account_id"))
+        if err:
+            return err
+        scope = (data.get("scope") or "all").strip().lower()
+        if scope not in ("troops", "buildings", "all"):
+            return _json_response({"error": "Invalid scope (use troops, buildings, or all)"}, 400)
+
+        ui = save["user_object"].setdefault("userInfo", {})
+        player = ui.setdefault("player", {})
+        world = ui.setdefault("world", {})
+        inv = player.setdefault("inventory", {}).setdefault("items", {})
+        objs = world.get("objects") or []
+
+        def _classify(obj):
+            item = game_settings._ITEMS_BY_NAME.get(obj.get("itemName"))
+            if not item or not item.get("-code"):
+                return None, None
+            code = item["-code"]
+            itype = item.get("-type", "")
+            sub = item.get("-subtype", "")
+            if code == "C01" or sub in ("plant", "rock", "prop", "hook") or itype in ("Baddie", "npc", "villain"):
+                return None, None
+            if item.get("-unitClass"):
+                return "troops", code
+            if itype == "building" or (itype == "Buildable" and sub not in ("plant", "rock", "prop", "hook")):
+                if str(item.get("-storable", "true")).lower() == "false":
+                    return None, None
+                return "buildings", code
+            return None, None
+
+        _backup_save(save, f"collect {scope} to inventory")
+        kept = []
+        collected = 0
+        for obj in objs:
+            kind, code = _classify(obj)
+            if kind and (scope == "all" or scope == kind):
+                inv[code] = int(inv.get(code, 0)) + 1
+                collected += 1
+            else:
+                kept.append(obj)
+
+        world["objects"] = kept
+        save["saved"] = str(save.get("saved", "")) + "collect"
+        store_session(save)
+        return _json_response({
+            "ok": True,
+            "collected_count": collected,
+            "remaining_objects": len(kept),
+            "inventory": _enriched_inventory(player),
+        })
+
     @admin_app.route("/admin/save/units", methods=["POST"])
     def admin_save_units():
         data = request.get_json(silent=True) or {}

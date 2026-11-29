@@ -308,6 +308,20 @@
 
 			<div class="card">
 				<div class="row" style="justify-content:space-between">
+					<div>
+						<h2 style="margin:0 0 4px">Collect Placed Objects to Inventory</h2>
+						<span class="hint" style="margin:0">Pindahkan unit/bangunan dari map ke inventory (otomatis membuat backup; Town Hall &amp; pohon/batu tetap di map).</span>
+					</div>
+					<div class="row">
+						<button class="sm primary" id="inv-col-troops">Collect All Troops</button>
+						<button class="sm primary" id="inv-col-buildings">Collect All Buildings</button>
+						<button class="sm good" id="inv-col-all">Collect All (Buildings + Troops)</button>
+					</div>
+				</div>
+			</div>
+
+			<div class="card">
+				<div class="row" style="justify-content:space-between">
 					<h2 style="margin:0">Current Inventory Items (<span id="inv-count">0</span>)</h2>
 					<div class="row">
 						<input type="search" id="inv-filter-q" placeholder="Filter inventory...">
@@ -1259,6 +1273,17 @@
 	document.getElementById("inv-filter-q").addEventListener("input", renderInventory);
 	document.getElementById("inv-filter-type").addEventListener("change", renderInventory);
 	document.getElementById("inv-clean-btn").addEventListener("click", function () { invAction({ action: "clear_zero" }); });
+	[["inv-col-troops", "troops", "Semua troops"], ["inv-col-buildings", "buildings", "Semua bangunan"], ["inv-col-all", "all", "Semua bangunan & troops"]].forEach(function (spec) {
+		document.getElementById(spec[0]).addEventListener("click", function () {
+			if (!confirm("Pindahkan " + spec[2] + " dari map ke inventory target save ini?")) return;
+			apiJson("/admin/save/collect-to-inventory", { account_id: state.targetAccountId, scope: spec[1] }).then(function (r) {
+				if (r.ok) {
+					log("Collected " + r.data.collected_count + " object(s) to inventory (remaining on map: " + r.data.remaining_objects + ")", "ok");
+					loadSaveWorkspace();
+				}
+			});
+		});
+	});
 
 	document.getElementById("un-q").addEventListener("input", renderUnits);
 	document.getElementById("un-scope").addEventListener("change", renderUnits);
