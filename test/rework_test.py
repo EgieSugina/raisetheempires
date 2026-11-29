@@ -462,3 +462,22 @@ def test_out_of_session_save_backups_and_migration(tmp_path):
         assert "backup" not in restored
         assert restored["user_object"]["userInfo"]["player"]["level"] == 5
         assert restored["user_object"]["userInfo"]["player"]["cash"] == 100
+
+
+def test_progress_upgrades_handles_items_without_unit_class():
+    """Mech/special research entries lacking -unitClass must not crash countUpgrades quests."""
+    import quest_engine
+    mod = _load_empires_server_module()
+    with mod.app.test_request_context():
+        mod.session["user_object"] = {
+            "userInfo": {
+                "world": {
+                    # MP01 is a mechpart without -unitClass; U01 is antitank infantry
+                    "research": {"MP01": ["TD01"], "U01": ["XD01", "XA01"]},
+                }
+            }
+        }
+        extra = {}
+        changed = quest_engine.progress_upgrades({"_unitClass": "antitank"}, "5", extra, 0)
+        assert changed is True
+        assert extra["total"] == 2

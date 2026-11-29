@@ -189,12 +189,18 @@ def progress_upgrades(unit, maximum_total, extra, progress):
             if k == unit["_item"]:
                 total += len(v)
         elif "_unitClass" in unit:
-            item = lookup_item_by_code(k)
-            if item["-unitClass"] == unit["_unitClass"]:
+            try:
+                item = lookup_item_by_code(k)
+            except ValueError:
+                continue
+            if item.get("-unitClass") == unit["_unitClass"]:
                 total += len(v)
         elif "_subtype" in unit:
-            item = lookup_item_by_code(k)
-            if item["-subtype"] == unit["_subtype"]:
+            try:
+                item = lookup_item_by_code(k)
+            except ValueError:
+                continue
+            if item.get("-subtype") == unit["_subtype"]:
                 total += len(v)
 
     extra["total"] = min(total, int(maximum_total))
